@@ -5,7 +5,7 @@ Unreleased
 ----------
 
 - Python 3.10 reached end of life in October 2026. This is the last release of Nornir that
-  supports Python 3.10; the next release requires Python 3.11 or later
+  supports Python 3.10; the next release requires Python 3.11 or later (#1136)
 - Added ``ResultWithProgress[T]`` and ``AsyncResultWithProgress[T]`` to
   ``nornir.core.task``: return annotations for tasks that report progress. They stand for
   ``Generator[PartialResult, None, Result[T]]`` and
