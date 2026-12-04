@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING, Any, TypeVar
 
 import pytest
 
+from nornir.core import OperationRegistry
 from nornir.core.exceptions import (
     NornirSubTaskError,
     OperationAlreadyRegisteredError,
@@ -23,7 +24,7 @@ from nornir.core.exceptions import (
     OperationUnsupportedInputError,
 )
 from nornir.core.inventory import ConnectionOptions
-from nornir.core.operations import Operation, OperationRegistry
+from nornir.core.operations import Operation
 from nornir.core.task import Result, Task
 from nornir.plugins.runners import AsyncioRunner, SerialRunner, ThreadedRunner
 from tests.core.operations_helpers import (

@@ -11,6 +11,7 @@ from typing import Any
 from typing_extensions import assert_type
 
 from nornir.core import Nornir
+from nornir.core.exceptions import OperationNotRegisteredError, OperationOutputError
 from nornir.core.inventory import Host
 from nornir.core.operations import Registration
 from nornir.core.run import AsyncRunHandle, AsyncRunStream, RunHandle, RunStream
@@ -29,6 +30,14 @@ from tests.core.operations_helpers import (
     aios_get_config,
     ios_get_config,
 )
+
+
+def typed_operation_errors(
+    output: OperationOutputError, registration: OperationNotRegisteredError
+) -> None:
+    assert_type(output.task_name, str)
+    assert_type(output.host_name, str)
+    assert_type(registration.connection, str)
 
 
 def typed_from_the_class(nr: Nornir) -> None:

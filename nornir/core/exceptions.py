@@ -592,6 +592,9 @@ class OperationInputError(OperationError):
 class OperationOutputError(OperationError):
     """Raised for one host when its task returns a value of the wrong type."""
 
+    task_name: str
+    host_name: str
+
     def __init__(
         self,
         operation: str,
@@ -616,6 +619,8 @@ class OperationNotRegisteredError(OperationError):
 
     For a host with no platform, ``platform`` is ``None`` and the message says so.
     """
+
+    connection: str
 
     def __init__(
         self,

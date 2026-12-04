@@ -25,6 +25,7 @@ from nornir.core.operations import (
     _OperationTask,
     _resolve_contract,
 )
+from nornir.core.operations import OperationRegistry as OperationRegistry
 from nornir.core.plugins.runners import (
     AsyncRunnerPlugin,
     AsyncStreamingRunner,
