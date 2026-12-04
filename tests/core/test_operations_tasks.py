@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import copy
 import pickle  # noqa: S403 - round trips of the errors defined by the tests
+import sys
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, TypeVar
 
@@ -12,6 +13,7 @@ import pytest
 
 from nornir.core import OperationRegistry
 from nornir.core.exceptions import (
+    AsyncTaskOnSyncRunError,
     NornirSubTaskError,
     OperationAlreadyRegisteredError,
     OperationConnectionNotSetError,
@@ -390,6 +392,78 @@ def test_an_error_of_any_class_gets_a_note_with_the_selected_task() -> None:
     assert note in result["r1"][0].result
 
 
+@pytest.mark.parametrize("runner", RUNNERS)
+def test_unusual_exception_notes_do_not_abort_the_run(runner: RunnerPlugin) -> None:
+    class DeviceError(Exception):
+        def __init__(self, message: str) -> None:
+            super().__init__(message)
+            self.__notes__ = None
+
+    def ios(task: Task, params: GetConfigInput) -> GetConfigOutput:
+        if task.host.name == "r1":
+            raise DeviceError("device failed")
+        return ios_get_config(task, params)
+
+    GetConfig.register(platform="ios", connection="napalm", task=ios)
+    nr = make_nornir(runner, {"r1": "ios", "r2": "ios"})
+
+    result = nr.run_operation(GetConfig, connection="napalm", raise_on_error=False).result()
+
+    assert isinstance(result["r1"][0].exception, DeviceError)
+    assert "device failed" in result["r1"][0].result
+    if sys.version_info >= (3, 11):
+        assert "platform 'ios', connection 'napalm'" in result["r1"][0].result
+    assert not result["r2"].failed
+
+
+def test_a_returned_failure_records_operation_context() -> None:
+    original = OperationUnsupportedInputError("sanitized", "not on this platform")
+
+    def ios(task: Task, params: GetConfigInput) -> Result[GetConfigOutput]:
+        return Result(task.host, exception=original, failed=True)
+
+    GetConfig.register(platform="ios", connection="napalm", task=ios)
+    nr = make_nornir(SerialRunner(), {"r1": "ios"})
+
+    result = nr.run_operation(GetConfig, connection="napalm", raise_on_error=False).result()
+
+    error = result["r1"][0].exception
+    assert isinstance(error, OperationUnsupportedInputError)
+    assert (error.operation, error.host_name, error.platform, error.connection) == (
+        "get_config",
+        "r1",
+        "ios",
+        "napalm",
+    )
+    assert error.task_name == f"{ios.__module__}.{ios.__qualname__}"
+    assert original.operation is None
+
+
+def test_a_reused_exception_is_enriched_separately_for_each_host() -> None:
+    original = OperationUnsupportedInputError("sanitized", "not on this platform")
+    if sys.version_info >= (3, 11):
+        original.add_note("device note")
+
+    def ios(task: Task, params: GetConfigInput) -> GetConfigOutput:
+        raise original
+
+    GetConfig.register(platform="ios", connection="napalm", task=ios)
+    nr = make_nornir(SerialRunner(), {"r1": "ios", "r2": "ios"})
+
+    result = nr.run_operation(GetConfig, connection="napalm", raise_on_error=False).result()
+
+    for host in ("r1", "r2"):
+        error = result[host][0].exception
+        assert isinstance(error, OperationUnsupportedInputError)
+        assert error.host_name == host
+        assert error.__traceback__ is not None
+        if hasattr(BaseException, "add_note"):
+            first, second = getattr(error, "__notes__", [])
+            assert first == "device note"
+            assert f"on host {host!r}" in second
+    assert original.host_name is None
+
+
 def test_a_plain_task_records_nothing() -> None:
     def plain(task: Task) -> None:
         raise OperationUnsupportedInputError("field", "reason")
@@ -685,4 +759,9 @@ def test_run_operation_with_an_asynchronous_task_registered_fails_the_subtask() 
     result = nr.run(task=plain, raise_on_error=False)
 
     assert isinstance(result["r1"][0].exception, NornirSubTaskError)
-    assert result["r1"][1].failed
+    subtask = result["r1"][1]
+    assert subtask.failed
+    assert isinstance(subtask.exception, AsyncTaskOnSyncRunError)
+    if hasattr(BaseException, "add_note"):
+        assert f"{aios_get_config.__module__}.{aios_get_config.__qualname__}" in subtask.result
+        assert "platform 'ios', connection 'napalm'" in subtask.result

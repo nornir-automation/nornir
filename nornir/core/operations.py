@@ -16,6 +16,7 @@ import importlib.metadata
 import inspect
 import logging
 import re
+import sys
 import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
 from dataclasses import dataclass
@@ -313,6 +314,23 @@ def _copy_error(error: OperationError) -> OperationError:
     duplicate = copy.copy(error)
     duplicate.__cause__ = error.__cause__
     return duplicate
+
+
+def _copy_exception(exception: BaseException) -> BaseException:
+    """Copy an exception for a host result, retaining its original traceback.
+
+    Returns:
+        A copy with the original arguments and exception chain.
+
+    """
+    error = copy.copy(exception)
+    if error is not exception:
+        error.args = exception.args
+        error.__traceback__ = exception.__traceback__
+        error.__cause__ = exception.__cause__
+        error.__context__ = exception.__context__
+        error.__suppress_context__ = exception.__suppress_context__
+    return error
 
 
 def _source_of(obj: Any) -> RegistrationSource:
@@ -900,6 +918,7 @@ class _OperationTask(Task):
         self.params_source = params
         self.per_host = per_host
         self._platform: str | None = None
+        self._selected_task_name: str | None = None
 
     def copy(self) -> _OperationTask:
         """Return a copy of this task with no host, no results and no selected task.
@@ -921,29 +940,40 @@ class _OperationTask(Task):
             self.parent_task,
         )
 
-    def _selected_task_name(self) -> str | None:
-        # Module and qualified name of the selected task; None before one is selected.
-        return None if self.task is _not_resolved else str(_source_of(self.task))
+    def _prepare_exception(self, exception: BaseException) -> BaseException:
+        """Attach Operation context when the exception can be copied.
 
-    def _prepare_exception(self, exception: BaseException) -> None:
-        """Record on ``exception`` which Operation, host, platform and task raised it.
+        Returns:
+            The exception to record for this host.
 
-        An Operation error gets the attributes it does not have yet. An error of any
-        class raised after a task was selected gets a note, shown below its traceback,
-        on the Python versions that have ``BaseException.add_note``.
         """
-        task_name = self._selected_task_name()
-        if isinstance(exception, OperationError):
-            self._set_context(exception, task_name)
-        if task_name is None or not hasattr(exception, "add_note"):
-            return
-        note = (
-            f"Operation {self.operation.name!r} on host {self.host.name!r}: task "
-            f"{task_name!r} was selected (platform {self._platform!r}, "
-            f"connection {self.connection!r})."
-        )
-        if note not in getattr(exception, "__notes__", ()):
-            exception.add_note(note)
+        task_name = self._selected_task_name
+        if not isinstance(exception, OperationError) and (
+            sys.version_info < (3, 11) or task_name is None
+        ):
+            return exception
+        try:
+            error = _copy_exception(exception)
+            if error is not exception:
+                self._add_exception_context(error, task_name)
+        except Exception:  # noqa: BLE001 - custom exception classes can fail during copying
+            return exception
+        else:
+            return error
+
+    def _add_exception_context(self, error: BaseException, task_name: str | None) -> None:
+        if isinstance(error, OperationError):
+            self._set_context(error, task_name)
+        if sys.version_info >= (3, 11) and task_name is not None:
+            note = (
+                f"Operation {self.operation.name!r} on host {self.host.name!r}: task "
+                f"{task_name!r} was selected (platform {self._platform!r}, "
+                f"connection {self.connection!r})."
+            )
+            notes = getattr(error, "__notes__", None)
+            error.__notes__ = list(notes) if isinstance(notes, (list, tuple)) else []
+            if note not in error.__notes__:
+                BaseException.add_note(error, note)
 
     def _set_context(self, error: OperationError, task_name: str | None) -> None:
         if error.operation is None:
@@ -1017,6 +1047,7 @@ class _OperationTask(Task):
             raise OperationNotRegisteredError(
                 operation, platform, self.connection, e.registered, host.name
             ) from None
+        self._selected_task_name = str(_source_of(registration.task))
         task_name = _get_task_name(registration.task)
         if asynchronous and registration.kind == "sync":
             raise SyncTaskOnAsyncRunError(task_name, operation, host.name)
@@ -1041,23 +1072,30 @@ class _OperationTask(Task):
         self.params = {"params": value}
 
     def _check_result(self, result: Result) -> Result:
-        output_model = self.operation.output_model
-        if result.failed or isinstance(result.result, output_model):
+        if result.failed:
+            if result.exception is not None:
+                error = self._prepare_exception(result.exception)
+                if error is not result.exception:
+                    result = copy.copy(result)
+                    result.exception = error
             return result
-        error = OperationOutputError(
+        output_model = self.operation.output_model
+        if isinstance(result.result, output_model):
+            return result
+        output_error = OperationOutputError(
             self.operation.name,
             _get_task_name(self.task),
             type(result.result).__name__,
             output_model.__name__,
             self.host.name,
         )
-        self._set_context(error, self._selected_task_name())
-        logger.error("Host %r: %s", self.host.name, error)
+        self._set_context(output_error, self._selected_task_name)
+        logger.error("Host %r: %s", self.host.name, output_error)
         return Result(
             result.host,
-            result=str(error),
+            result=str(output_error),
             changed=result.changed,
             diff=result.diff,
             failed=True,
-            exception=error,
+            exception=output_error,
         )

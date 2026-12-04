@@ -23,8 +23,10 @@ Unreleased
     Nornir sets the name of the Operation that runs. ``OperationError.operation`` is
     therefore typed ``str | None``, which a type checker can report in code that passed
     with 3.7.0b1.
-  - Nornir records where an error comes from, on every error that fails a host while an
-    Operation runs. An ``OperationError`` has the attributes ``host_name``, ``platform``,
+  - Nornir adds context to exceptions raised by an Operation task or returned in its
+    failed result. It copies the exception so each host gets its own context. If a
+    custom exception cannot be copied or annotated, its original failure is recorded.
+    An ``OperationError`` has the attributes ``host_name``, ``platform``,
     ``connection`` and ``task_name``; ``task_name`` is the module and the qualified name
     of the task selected for the host. Each one is ``None`` when it is not known. The
     message of ``OperationUnsupportedInputError`` and of ``OperationDeviceRejectedError``

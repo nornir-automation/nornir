@@ -227,15 +227,18 @@ class Task:
         else:
             self.processors.task_instance_started(self, host)
 
-    def _prepare_exception(self, exception: BaseException) -> None:
-        """Complete an exception the task raised, before its traceback text is built.
+    def _prepare_exception(self, exception: BaseException) -> BaseException:
+        """Prepare the exception before formatting its traceback.
 
-        A plain task leaves it as it is.
+        Returns:
+            The exception to record.
+
         """
+        return exception
 
     def _result_from_exception(self, exception: BaseException) -> Result:
-        self._prepare_exception(exception)
-        traceback_text = traceback.format_exc()
+        exception = self._prepare_exception(exception)
+        traceback_text = "".join(traceback.format_exception(exception))
         logger.error("Host %r: task %r failed", self.host.name, self.name, exc_info=exception)
         result = str(exception) if isinstance(exception, NornirSubTaskError) else traceback_text
         return Result(self.host, exception=exception, result=result, failed=True)
@@ -312,8 +315,7 @@ class Task:
         result = value if isinstance(value, Result) else Result(host=host, result=value)
         return self._check_result(result) if self.parent_task is None else result
 
-    def _finish(self, host: Host, result: Any) -> MultiResult:
-        result = self._to_result(host, result)
+    def _finish(self, host: Host, result: Result) -> MultiResult:
         state = self._host_state if self.parent_task is None else None
         if state is not None:
             claimed, interruption = state.claim()
@@ -393,6 +395,8 @@ class Task:
                 raise
         except Exception as e:
             r = self._result_from_exception(e)
+        else:
+            r = self._to_result(host, r)
         return self._finish(host, r)  # noqa: B901 - read through yield from by start()
 
     def _report(self, value: Any) -> None:
@@ -507,6 +511,8 @@ class Task:
                 r = self._result_from_exception(e)
         except Exception as e:
             r = self._result_from_exception(e)
+        else:
+            r = self._to_result(host, r)
         return self._finish(host, r)
 
     async def _acall(self) -> Any:
