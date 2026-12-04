@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import copy
+import sys
+from types import MemberDescriptorType
 from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 if TYPE_CHECKING:
@@ -453,7 +455,7 @@ class RunnerCapabilityError(Exception):
 
 
 def _rebuild_operation_error(
-    cls: type[OperationError], args: tuple[Any, ...], state: dict[str, Any]
+    cls: type[OperationError], args: tuple[Any, ...], state: dict[str, Any] | None = None
 ) -> OperationError:
     """Build an error of class ``cls`` with ``args`` and ``state``, without its constructor.
 
@@ -461,9 +463,11 @@ def _rebuild_operation_error(
         The rebuilt error.
 
     """
-    error = cls.__new__(cls)
+    error = BaseException.__new__(cls)
     error.args = args
-    error.__dict__.update(state)
+    if state is not None:
+        # Older pickles pass the instance dictionary as a constructor argument.
+        error.__dict__.update(state)
     return error
 
 
@@ -492,10 +496,8 @@ def _with_operation(error: OperationError, message: str) -> str:
 class OperationError(Exception):
     """Base class of the errors raised by Operations.
 
-    A subclass can define any constructor, including one with keyword-only arguments:
-    ``copy.copy()``, ``copy.deepcopy()`` and ``pickle`` rebuild the error from its
-    arguments and attributes without calling the constructor, so a subclass needs no
-    ``__reduce__`` of its own.
+    Copy and pickle restore the instance dictionary and slots without calling the
+    subclass constructor. The stored values must support the requested operation.
 
     Arguments:
         operation: Name of the Operation. A task that implements an Operation can give
@@ -524,7 +526,31 @@ class OperationError(Exception):
         super().__init__(message)
 
     def __reduce__(self) -> tuple[Any, ...]:
-        return (_rebuild_operation_error, (type(self), self.args, dict(self.__dict__)))
+        if sys.version_info >= (3, 11):
+            state = self.__getstate__()
+        else:
+            # Python 3.10 has no default object.__getstate__. Read the descriptors
+            # directly so private slots and slots inherited from a base are included.
+            slots = {
+                name: descriptor.__get__(self)
+                for base in type(self).__mro__
+                for name, descriptor in vars(base).items()
+                if isinstance(descriptor, MemberDescriptorType) and hasattr(self, name)
+            }
+            state = (self.__dict__, slots)
+        return (_rebuild_operation_error, (type(self), self.args), state)
+
+    def __setstate__(
+        self, state: dict[str, Any] | tuple[dict[str, Any] | None, dict[str, Any]] | None
+    ) -> None:
+        if isinstance(state, tuple):
+            attributes, slots = state
+            for name, value in slots.items():
+                setattr(self, name, value)
+        else:
+            attributes = state
+        if attributes is not None:
+            self.__dict__.update(attributes)
 
 
 class OperationUnsupportedInputError(OperationError):

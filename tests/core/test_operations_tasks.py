@@ -66,6 +66,19 @@ class CommitRejectedError(OperationDeviceRejectedError):
     action = "the commit"
 
 
+class SlottedError(OperationError):
+    __slots__ = ("code", "detail")
+
+    def __new__(cls, *, code: int) -> SlottedError:
+        return super().__new__(cls, code)
+
+    def __init__(self, *, code: int) -> None:
+        super().__init__("commit_config", "commit failed")
+        self.code = code
+        self.detail = self
+        self.related = self
+
+
 def roundtrips(error: OperationError) -> list[OperationError]:
     return [
         copy.copy(error),
@@ -104,6 +117,20 @@ def test_a_copied_error_does_not_share_its_attributes() -> None:
     clone.operation = "other"
 
     assert error.operation == "op"
+
+
+def test_copy_and_pickle_restore_slots_and_recursive_state() -> None:
+    error = SlottedError(code=42)
+    shallow, deep, restored = roundtrips(error)
+
+    assert isinstance(shallow, SlottedError)
+    assert shallow.code == 42
+    assert shallow.detail is error
+    for clone in (deep, restored):
+        assert isinstance(clone, SlottedError)
+        assert clone.code == 42
+        assert clone.detail is clone
+        assert clone.related is clone
 
 
 # --- Errors any Operation can raise ----------------------------------------------------

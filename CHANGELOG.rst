@@ -30,9 +30,9 @@ Unreleased
     message of ``OperationUnsupportedInputError`` and of ``OperationDeviceRejectedError``
     contains the host, the platform and the task. An error of another class gets a note
     with the same information, printed below its traceback by Python 3.11 and later.
-  - Every subclass of ``OperationError`` can be copied and pickled, including one whose
-    constructor takes keyword-only arguments. In 3.7.0b1 such a subclass raised
-    ``TypeError`` unless it defined ``__reduce__``.
+  - Copy and pickle restore the instance dictionary and slots of an
+    ``OperationError`` without calling its subclass constructor. The stored values
+    must support the requested operation.
 - Python 3.10 reached end of life in October 2026. This is the last release of Nornir that
   supports Python 3.10; the next release requires Python 3.11 or later (#1136)
 - Added ``ResultWithProgress[T]`` and ``AsyncResultWithProgress[T]`` to
