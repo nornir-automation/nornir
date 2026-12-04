@@ -5,15 +5,30 @@ The functions are never called; only the type checker reads them.
 
 from __future__ import annotations
 
+import asyncio
 from typing import Any
 
 from typing_extensions import assert_type
 
 from nornir.core import Nornir
 from nornir.core.inventory import Host
+from nornir.core.operations import Registration
 from nornir.core.run import AsyncRunHandle, AsyncRunStream, RunHandle, RunStream
-from nornir.core.task import PartialResult, Result
-from tests.core.operations_helpers import GetConfig, GetConfigInput, GetConfigOutput
+from nornir.core.task import (
+    AsyncResultWithProgress,
+    MultiResult,
+    PartialResult,
+    Result,
+    ResultWithProgress,
+    Task,
+)
+from tests.core.operations_helpers import (
+    GetConfig,
+    GetConfigInput,
+    GetConfigOutput,
+    aios_get_config,
+    ios_get_config,
+)
 
 
 def typed_from_the_class(nr: Nornir) -> None:
@@ -74,3 +89,48 @@ def implementation(task: Any, params: GetConfigInput) -> GetConfigOutput | Resul
 
 def per_host(host: Host) -> GetConfigInput:
     return GetConfigInput(retrieve=host.name)
+
+
+def result_task(task: Task, params: GetConfigInput) -> Result[GetConfigOutput]:
+    return Result(task.host, result=GetConfigOutput(config=params.retrieve))
+
+
+def progress_task(task: Task, params: GetConfigInput) -> ResultWithProgress[GetConfigOutput]:
+    yield PartialResult(task.host, progress=0.5)
+    return Result(  # noqa: B901 - the final result of a task that reports progress
+        task.host, result=GetConfigOutput(config=params.retrieve)
+    )
+
+
+async def aprogress_task(
+    task: Task, params: GetConfigInput
+) -> AsyncResultWithProgress[GetConfigOutput]:
+    await asyncio.sleep(0)
+    yield Result(task.host, result=GetConfigOutput(config=params.retrieve))
+
+
+def typed_registration() -> None:
+    assert_type(
+        GetConfig.register(platform="ios", connection="napalm", task=ios_get_config),
+        Registration,
+    )
+    GetConfig.register(platform="ios", connection="napalm", task=aios_get_config)
+    GetConfig.register(platform="ios", connection="napalm", task=result_task)
+    GetConfig.register(platform="ios", connection="napalm", task=progress_task)
+    GetConfig.register(platform="ios", connection="napalm", task=aprogress_task)
+    GetConfig.register(platform="ios", connection="napalm", task=implementation)
+
+
+def typed_subtask(task: Task) -> None:
+    result = task.run_operation(GetConfig, GetConfigInput())
+    assert_type(result, MultiResult[GetConfigOutput])
+    assert_type(result.result.config, str)
+    assert_type(
+        task.run_operation(GetConfig, {"retrieve": "startup"}), MultiResult[GetConfigOutput]
+    )
+    assert_type(task.run_operation("get_config"), MultiResult[Any])
+
+
+async def typed_async_subtask(task: Task) -> None:
+    assert_type(await task.arun_operation(GetConfig), MultiResult[GetConfigOutput])
+    assert_type(await task.arun_operation("get_config"), MultiResult[Any])

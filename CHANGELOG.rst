@@ -4,6 +4,35 @@ Changelog
 Unreleased
 ----------
 
+- Operations, after the first catalog of Operations was written outside the core:
+
+  - ``Operation.register(platform=..., connection=..., task=...)`` registers a task from
+    the Operation class, for example ``GetConfig.register(...)``. A type checker compares
+    the task with the models of the Operation: the task must accept the input model as
+    ``params`` and return the output model or a ``Result`` that holds it.
+    ``OperationRegistry.register`` is unchanged.
+  - ``Task.run_operation`` and ``Task.arun_operation`` run an Operation from within a
+    task, for the host of the task. The connection defaults to the one of the Operation
+    that runs, then to ``core.operation_connection``. One task can then implement an
+    Operation for every platform from the Operations of its steps.
+  - Added ``OperationUnsupportedInputError(field, reason)`` and
+    ``OperationDeviceRejectedError(device_output)`` to ``nornir.core.exceptions``, for a
+    task that cannot do what an input field asks, and for a device that rejects the
+    action.
+  - A task can raise an ``OperationError`` with ``None`` as the name of the Operation:
+    Nornir sets the name of the Operation that runs. ``OperationError.operation`` is
+    therefore typed ``str | None``, which a type checker can report in code that passed
+    with 3.7.0b1.
+  - Nornir records where an error comes from, on every error that fails a host while an
+    Operation runs. An ``OperationError`` has the attributes ``host_name``, ``platform``,
+    ``connection`` and ``task_name``; ``task_name`` is the module and the qualified name
+    of the task selected for the host. Each one is ``None`` when it is not known. The
+    message of ``OperationUnsupportedInputError`` and of ``OperationDeviceRejectedError``
+    contains the host, the platform and the task. An error of another class gets a note
+    with the same information, printed below its traceback by Python 3.11 and later.
+  - Every subclass of ``OperationError`` can be copied and pickled, including one whose
+    constructor takes keyword-only arguments. In 3.7.0b1 such a subclass raised
+    ``TypeError`` unless it defined ``__reduce__``.
 - Python 3.10 reached end of life in October 2026. This is the last release of Nornir that
   supports Python 3.10; the next release requires Python 3.11 or later (#1136)
 - Added ``ResultWithProgress[T]`` and ``AsyncResultWithProgress[T]`` to

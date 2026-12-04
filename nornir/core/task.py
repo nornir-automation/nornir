@@ -18,7 +18,7 @@ from nornir.core.exceptions import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Coroutine, Iterator
+    from collections.abc import AsyncIterator, Callable, Coroutine, Iterator, Mapping
 
     # The default lets a bare ``Result`` mean ``Result[Any]`` for the type checker. It is
     # declared only here, so ``typing_extensions`` is never imported at runtime.
@@ -26,6 +26,7 @@ if TYPE_CHECKING:
 
     from nornir.core import Nornir
     from nornir.core.inventory import Host
+    from nornir.core.operations import Operation
     from nornir.core.processor import Processors
     from nornir.core.run import _HostState
 
@@ -36,6 +37,8 @@ else:
     T = TypeVar("T")
 
 _ResultT = TypeVar("_ResultT")
+_InT = TypeVar("_InT")
+_OutT = TypeVar("_OutT")
 
 logger = logging.getLogger(__name__)
 DEFAULT_SEVERITY_LEVEL = logging.INFO
@@ -224,7 +227,15 @@ class Task:
         else:
             self.processors.task_instance_started(self, host)
 
-    def _result_from_exception(self, exception: BaseException, traceback_text: str) -> Result:
+    def _prepare_exception(self, exception: BaseException) -> None:
+        """Complete an exception the task raised, before its traceback text is built.
+
+        A plain task leaves it as it is.
+        """
+
+    def _result_from_exception(self, exception: BaseException) -> Result:
+        self._prepare_exception(exception)
+        traceback_text = traceback.format_exc()
         logger.error("Host %r: task %r failed", self.host.name, self.name, exc_info=exception)
         result = str(exception) if isinstance(exception, NornirSubTaskError) else traceback_text
         return Result(self.host, exception=exception, result=result, failed=True)
@@ -381,7 +392,7 @@ class Task:
                 self._finish(host, r)
                 raise
         except Exception as e:
-            r = self._result_from_exception(e, traceback.format_exc())
+            r = self._result_from_exception(e)
         return self._finish(host, r)  # noqa: B901 - read through yield from by start()
 
     def _report(self, value: Any) -> None:
@@ -493,9 +504,9 @@ class Task:
             else:
                 # A CancelledError the task raised itself, while nothing cancelled it,
                 # fails only this host.
-                r = self._result_from_exception(e, traceback.format_exc())
+                r = self._result_from_exception(e)
         except Exception as e:
-            r = self._result_from_exception(e, traceback.format_exc())
+            r = self._result_from_exception(e)
         return self._finish(host, r)
 
     async def _acall(self) -> Any:
@@ -518,7 +529,7 @@ class Task:
             :obj:`nornir.core.task.MultiResult`: The failed results for the host.
 
         """
-        return self._finish(host, self._result_from_exception(error, traceback.format_exc()))
+        return self._finish(host, self._result_from_exception(error))
 
     def _create_subtask(self, task: Callable[..., Any], kwargs: dict[str, Any]) -> Task:
         if "severity_level" not in kwargs:
@@ -665,6 +676,169 @@ class Task:
             self._append_subtask_results(run_task.results)
             raise
         return self._record_subtask_result(run_task, r)
+
+    @overload
+    def run_operation(
+        self,
+        operation: type[Operation[_InT, _OutT]],
+        params: _InT | Mapping[str, Any] | None = None,
+        *,
+        connection: str | None = None,
+        name: str | None = None,
+        severity_level: int | None = None,
+    ) -> MultiResult[_OutT]: ...
+    @overload
+    def run_operation(
+        self,
+        operation: str,
+        params: Any = None,
+        *,
+        connection: str | None = None,
+        name: str | None = None,
+        severity_level: int | None = None,
+    ) -> MultiResult[Any]: ...
+    def run_operation(
+        self,
+        operation: type[Operation[Any, Any]] | str,
+        params: Any = None,
+        *,
+        connection: str | None = None,
+        name: str | None = None,
+        severity_level: int | None = None,
+    ) -> MultiResult:
+        """Run an Operation from within a task, for the host of this task.
+
+        The host runs the task registered for the Operation, the platform of the
+        connection and the connection, as with :meth:`nornir.core.Nornir.run_operation`.
+        For instance, one task can implement a full configuration change for every
+        platform from the Operations of its steps::
+
+            def configure(task: Task, params: ConfigureInput) -> ConfigureOutput:
+                task.run_operation(LoadConfig, LoadConfigInput(config=params.config))
+                diff = task.run_operation(DiffConfig).result
+                ...
+
+        Arguments:
+            operation: The Operation class, which types the result, or its name
+            params: The input: an instance of the input model, a mapping of its fields,
+                or ``None`` for the model's defaults
+            connection: Name of the connection. Defaults to the connection of the
+                Operation this task runs for, then to ``core.operation_connection``
+            name: Name of the subtask, defaults to the name of the Operation
+            severity_level: Severity level of the subtask, defaults to the one of this task
+
+        Returns:
+            :obj:`nornir.core.task.MultiResult`: Results of the subtask and its own
+            subtasks; the first one holds an instance of the output model
+
+        Raises:
+            Exception: the ``host`` attribute has not been set, which happens when calling
+                this from outside a nested task
+            nornir.core.exceptions.OperationContractNotFoundError: no Operation has the
+                given name
+            nornir.core.exceptions.OperationConnectionNotSetError: no connection is given,
+                inherited or configured
+            nornir.core.exceptions.OperationInputError: the input is invalid
+            nornir.core.exceptions.NornirSubTaskError: the subtask failed, for example
+                because no task is registered for the platform of the host, the
+                registered task is asynchronous, or it returned another type than the
+                output model
+            nornir.core.exceptions.TaskInterruptedError: the host's run was cancelled or
+                passed a deadline while the subtask ran
+
+        """
+        run_task = self._create_operation_subtask(
+            operation, params, connection, name, severity_level
+        )
+        try:
+            r = run_task.start(self.host)
+        except TaskInterruptedError:
+            self._append_subtask_results(run_task.results)
+            raise
+        return self._record_subtask_result(run_task, r)
+
+    @overload
+    async def arun_operation(
+        self,
+        operation: type[Operation[_InT, _OutT]],
+        params: _InT | Mapping[str, Any] | None = None,
+        *,
+        connection: str | None = None,
+        name: str | None = None,
+        severity_level: int | None = None,
+    ) -> MultiResult[_OutT]: ...
+    @overload
+    async def arun_operation(
+        self,
+        operation: str,
+        params: Any = None,
+        *,
+        connection: str | None = None,
+        name: str | None = None,
+        severity_level: int | None = None,
+    ) -> MultiResult[Any]: ...
+    async def arun_operation(
+        self,
+        operation: type[Operation[Any, Any]] | str,
+        params: Any = None,
+        *,
+        connection: str | None = None,
+        name: str | None = None,
+        severity_level: int | None = None,
+    ) -> MultiResult:
+        """Run an Operation from within an asynchronous task, for the host of this task.
+
+        The arguments and the selection of the task are those of :meth:`run_operation`;
+        the registered task must be asynchronous.
+
+        Returns:
+            :obj:`nornir.core.task.MultiResult`: Results of the subtask and its own
+            subtasks; the first one holds an instance of the output model
+
+        Raises:
+            Exception: the ``host`` attribute has not been set, which happens when calling
+                this from outside a nested task
+            nornir.core.exceptions.OperationContractNotFoundError: no Operation has the
+                given name
+            nornir.core.exceptions.OperationConnectionNotSetError: no connection is given,
+                inherited or configured
+            nornir.core.exceptions.OperationInputError: the input is invalid
+            nornir.core.exceptions.NornirSubTaskError: the subtask failed, for example
+                because no task is registered for the platform of the host, the
+                registered task is synchronous, or it returned another type than the
+                output model
+            nornir.core.exceptions.TaskInterruptedError: the host's run was cancelled or
+                passed a deadline while the subtask ran
+
+        """
+        run_task = self._create_operation_subtask(
+            operation, params, connection, name, severity_level
+        )
+        try:
+            r = await run_task.astart(self.host)
+        except TaskInterruptedError:
+            self._append_subtask_results(run_task.results)
+            raise
+        return self._record_subtask_result(run_task, r)
+
+    def _create_operation_subtask(
+        self,
+        operation: type[Operation[Any, Any]] | str,
+        params: Any,
+        connection: str | None,
+        name: str | None,
+        severity_level: int | None,
+    ) -> Task:
+        # Imported here: nornir.core.operations imports this module.
+        from nornir.core.operations import _operation_subtask  # noqa: PLC0415
+
+        if not getattr(self, "host", None):
+            msg = (
+                "You have to call this after setting host and nornir attributes. ",
+                "You probably called this from outside a nested task",
+            )
+            raise Exception(msg)
+        return _operation_subtask(self, operation, params, connection, name, severity_level)
 
     def is_dry_run(self, override: bool | None = None) -> bool:
         """Return whether the current task is a dry run or not.

@@ -17,13 +17,25 @@ import inspect
 import logging
 import re
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeVar, get_args, get_origin
+from typing import (
+    TYPE_CHECKING,
+    Any,
+    ClassVar,
+    Generic,
+    Literal,
+    Protocol,
+    TypeAlias,
+    TypeVar,
+    get_args,
+    get_origin,
+)
 
 from nornir.core.exceptions import (
     AsyncTaskOnSyncRunError,
     OperationAlreadyRegisteredError,
+    OperationConnectionNotSetError,
     OperationContractNotFoundError,
     OperationEntryPointError,
     OperationError,
@@ -34,6 +46,7 @@ from nornir.core.exceptions import (
 )
 from nornir.core.task import (
     DEFAULT_SEVERITY_LEVEL,
+    PartialResult,
     Result,
     Task,
     _get_task_name,
@@ -49,6 +62,27 @@ logger = logging.getLogger(__name__)
 
 InT = TypeVar("InT")
 OutT = TypeVar("OutT")
+_InT_contra = TypeVar("_InT_contra", contravariant=True)
+_OutT_co = TypeVar("_OutT_co", covariant=True)
+
+_TaskOutput: TypeAlias = (
+    OutT
+    | Result[OutT]
+    | Awaitable[OutT | Result[OutT]]
+    | Generator[PartialResult, None, OutT | Result[OutT]]
+    | AsyncGenerator[PartialResult | Result[OutT], None]
+)
+
+
+class _OperationTaskCallable(Protocol[_InT_contra, _OutT_co]):
+    """A task that implements an Operation, for the type checker.
+
+    The task receives the input model as ``params`` and returns the output model, a
+    ``Result`` that holds it, or the asynchronous or progress-reporting form of either.
+    """
+
+    def __call__(self, task: Task, /, params: _InT_contra) -> _TaskOutput[_OutT_co]: ...
+
 
 OPERATIONS_GROUP = "nornir.plugins.operations"
 """Entry-point group of Operation classes; the entry-point name is the Operation name."""
@@ -128,6 +162,57 @@ class Operation(Generic[InT, OutT]):
             )
             raise TypeError(msg)
         OperationRegistry._register_contract(cls)
+
+    @classmethod
+    def register(
+        cls: type[Operation[InT, OutT]],
+        *,
+        platform: str,
+        connection: str,
+        task: _OperationTaskCallable[InT, OutT],
+        replace: bool = False,
+    ) -> Registration:
+        """Register ``task`` as the implementation of this Operation for a platform.
+
+        This is :meth:`OperationRegistry.register` with the name of this Operation. A
+        type checker also compares the task with the models: the task must accept the
+        input model as ``params`` and return the output model or a ``Result`` that holds
+        it::
+
+            def eos_get_config(task: Task, params: GetConfigInput) -> GetConfigOutput: ...
+
+            GetConfig.register(platform="eos", connection="napalm", task=eos_get_config)
+
+        Arguments:
+            platform: Platform of the hosts: the ``platform`` of the connection in the
+                inventory, or the host's ``platform``
+            connection: Name of the connection the task uses
+            task: The task, or its ``async def`` form
+            replace: Replace a different task already registered for the key
+
+        Returns:
+            The registration.
+
+        Raises:
+            TypeError: the class sets no ``name``, so it is a base for other Operations
+            ValueError: ``platform`` or ``connection`` is empty or ``None``
+            nornir.core.exceptions.OperationAlreadyRegisteredError: a different task is
+                registered for the key and ``replace`` is false
+
+        """
+        if "name" not in cls.__dict__:
+            msg = (
+                f"{cls.__qualname__} sets no name, so no task can be registered for it; "
+                "register the task for an Operation class that sets 'name'"
+            )
+            raise TypeError(msg)
+        return OperationRegistry.register(
+            operation=cls.name,
+            platform=platform,
+            connection=connection,
+            task=task,
+            replace=replace,
+        )
 
 
 def _check_model(operation: type[Operation[Any, Any]], model: type[Any]) -> None:
@@ -705,6 +790,71 @@ def _is_per_host(params: Any, model: type[Any]) -> bool:
     )
 
 
+def _resolve_contract(operation: type[Operation[Any, Any]] | str) -> type[Operation[Any, Any]]:
+    """Return the Operation class for a class or a name, after the registry is checked.
+
+    Returns:
+        The Operation class.
+
+    Raises:
+        nornir.core.exceptions.OperationError: a problem is recorded for the Operation
+        nornir.core.exceptions.OperationContractNotFoundError: no class defines the name
+
+    """
+    if isinstance(operation, str):
+        return OperationRegistry.contract(operation)
+    OperationRegistry._check(operation.name)
+    return operation
+
+
+def _operation_subtask(
+    parent: Task,
+    operation: type[Operation[Any, Any]] | str,
+    params: Any,
+    connection: str | None,
+    name: str | None,
+    severity_level: int | None,
+) -> _OperationTask:
+    """Build the subtask that runs an Operation for the host of ``parent``.
+
+    The connection is the one given, then the one of the nearest Operation that
+    ``parent`` runs for, then ``core.operation_connection``.
+
+    Returns:
+        The subtask; it selects the implementation when it starts.
+
+    Raises:
+        nornir.core.exceptions.OperationContractNotFoundError: no class defines the name
+        nornir.core.exceptions.OperationConnectionNotSetError: no connection is found
+        nornir.core.exceptions.OperationInputError: the input is invalid
+
+    """
+    contract = _resolve_contract(operation)
+    ancestor: Task | None = parent
+    while connection is None and ancestor is not None:
+        if isinstance(ancestor, _OperationTask):
+            connection = ancestor.connection
+        ancestor = ancestor.parent_task
+    connection = connection or parent.nornir.config.core.operation_connection
+    if not connection:
+        raise OperationConnectionNotSetError(contract.name)
+    value = _build_input(contract.name, contract.input_model, params, parent.host.name)
+    subtask = _OperationTask(
+        contract,
+        connection,
+        value,
+        per_host=False,
+        nornir=parent.nornir,
+        global_dry_run=parent.global_dry_run,
+        processors=parent.processors,
+        name=name,
+        severity_level=parent.severity_level if severity_level is None else severity_level,
+        parent_task=parent,
+    )
+    subtask._host_state = parent._host_state
+    return subtask
+
+
 def _not_resolved(_task: Task, **_kwargs: Any) -> None:
     """Stand in for the task of an Operation until each host selects its own.
 
@@ -734,6 +884,7 @@ class _OperationTask(Task):
         processors: Processors,
         name: str | None = None,
         severity_level: int = DEFAULT_SEVERITY_LEVEL,
+        parent_task: Task | None = None,
     ) -> None:
         super().__init__(
             _not_resolved,
@@ -742,11 +893,13 @@ class _OperationTask(Task):
             processors,
             name=name or operation.name,
             severity_level=severity_level,
+            parent_task=parent_task,
         )
         self.operation = operation
         self.connection = connection
         self.params_source = params
         self.per_host = per_host
+        self._platform: str | None = None
 
     def copy(self) -> _OperationTask:
         """Return a copy of this task with no host, no results and no selected task.
@@ -765,7 +918,50 @@ class _OperationTask(Task):
             self.processors,
             self.name,
             self.severity_level,
+            self.parent_task,
         )
+
+    def _selected_task_name(self) -> str | None:
+        # Module and qualified name of the selected task; None before one is selected.
+        return None if self.task is _not_resolved else str(_source_of(self.task))
+
+    def _prepare_exception(self, exception: BaseException) -> None:
+        """Record on ``exception`` which Operation, host, platform and task raised it.
+
+        An Operation error gets the attributes it does not have yet. An error of any
+        class raised after a task was selected gets a note, shown below its traceback,
+        on the Python versions that have ``BaseException.add_note``.
+        """
+        task_name = self._selected_task_name()
+        if isinstance(exception, OperationError):
+            self._set_context(exception, task_name)
+        if task_name is None or not hasattr(exception, "add_note"):
+            return
+        note = (
+            f"Operation {self.operation.name!r} on host {self.host.name!r}: task "
+            f"{task_name!r} was selected (platform {self._platform!r}, "
+            f"connection {self.connection!r})."
+        )
+        if note not in getattr(exception, "__notes__", ()):
+            exception.add_note(note)
+
+    def _set_context(self, error: OperationError, task_name: str | None) -> None:
+        if error.operation is None:
+            error.operation = self.operation.name
+        context = {
+            "host_name": self.host.name,
+            "platform": self._platform,
+            "connection": self.connection,
+            "task_name": task_name,
+        }
+        for attribute, value in context.items():
+            if getattr(error, attribute) is None:
+                setattr(error, attribute, value)
+
+    def _to_result(self, host: Host, value: Any) -> Result:
+        # Also checked when the Operation runs as a subtask, unlike a plain task.
+        result = value if isinstance(value, Result) else Result(host=host, result=value)
+        return self._check_result(result)
 
     def _resolve_call(self, host: Host, asynchronous: bool) -> None:
         self._select(host, asynchronous)
@@ -812,6 +1008,7 @@ class _OperationTask(Task):
         """
         operation = self.operation.name
         platform = host.get_connection_parameters(self.connection).platform
+        self._platform = platform
         if platform is None:
             raise OperationNotRegisteredError(operation, None, self.connection, host_name=host.name)
         try:
@@ -854,6 +1051,7 @@ class _OperationTask(Task):
             output_model.__name__,
             self.host.name,
         )
+        self._set_context(error, self._selected_task_name())
         logger.error("Host %r: %s", self.host.name, error)
         return Result(
             result.host,

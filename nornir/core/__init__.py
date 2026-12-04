@@ -19,11 +19,11 @@ from nornir.core.exceptions import (
 from nornir.core.inventory import Inventory
 from nornir.core.operations import (
     Operation,
-    OperationRegistry,
     _build_input,
     _is_per_host,
     _not_resolved,
     _OperationTask,
+    _resolve_contract,
 )
 from nornir.core.plugins.runners import (
     AsyncRunnerPlugin,
@@ -920,11 +920,7 @@ class Nornir:
             nornir.core.exceptions.OperationInputError: the static input is invalid
 
         """
-        if isinstance(operation, str):
-            contract = OperationRegistry.contract(operation)
-        else:
-            contract = operation
-            OperationRegistry._check(contract.name)
+        contract = _resolve_contract(operation)
         connection = connection or self.config.core.operation_connection
         if not connection:
             raise OperationConnectionNotSetError(contract.name)
