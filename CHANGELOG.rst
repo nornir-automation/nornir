@@ -4,7 +4,7 @@ Changelog
 Unreleased
 ----------
 
-- Operations, after the first catalog of Operations was written outside the core:
+- Operations, after the first catalog of Operations was written outside the core (#1137):
 
   - ``Operation.register(platform=..., connection=..., task=...)`` registers a task from
     the Operation class, for example ``GetConfig.register(...)``. A type checker compares
