@@ -1,7 +1,9 @@
 from __future__ import annotations
 
 import copy
-from typing import TYPE_CHECKING, Literal
+import sys
+from types import MemberDescriptorType
+from typing import TYPE_CHECKING, Any, ClassVar, Literal
 
 if TYPE_CHECKING:
     from nornir.core.connection import Connection
@@ -452,17 +454,151 @@ class RunnerCapabilityError(Exception):
         return (type(self), (self.runner_name, self.capability, self.background))
 
 
+def _rebuild_operation_error(
+    cls: type[OperationError], args: tuple[Any, ...], state: dict[str, Any] | None = None
+) -> OperationError:
+    """Build an error of class ``cls`` with ``args`` and ``state``, without its constructor.
+
+    Returns:
+        The rebuilt error.
+
+    """
+    error = BaseException.__new__(cls)
+    error.args = args
+    if state is not None:
+        # Older pickles pass the instance dictionary as a constructor argument.
+        error.__dict__.update(state)
+    return error
+
+
+def _with_operation(error: OperationError, message: str) -> str:
+    """Put the Operation, the host, the platform and the task before ``message``.
+
+    Returns:
+        ``message`` after the part of the context that is known.
+
+    """
+    if error.operation is None:
+        return message
+    subject = f"operation {error.operation!r}"
+    if error.host_name is not None:
+        subject += f" on host {error.host_name!r}"
+    details = [
+        f"{label} {value!r}"
+        for label, value in (("platform", error.platform), ("task", error.task_name))
+        if value is not None
+    ]
+    if details:
+        subject += f" ({', '.join(details)})"
+    return f"{subject}: {message}"
+
+
 class OperationError(Exception):
     """Base class of the errors raised by Operations.
 
+    Copy and pickle restore the instance dictionary and slots without calling the
+    subclass constructor. The stored values must support the requested operation.
+
     Arguments:
-        operation: Name of the Operation
+        operation: Name of the Operation. A task that implements an Operation can give
+            ``None``: Nornir sets the name of the Operation that runs when the task
+            raises the error
+        message: Text of the error
+
+    Nornir also records where the error comes from, on every error that fails a host
+    while an Operation runs. Each attribute is ``None`` until it is known, and a value
+    the task gave is kept:
+
+    - ``host_name``: name of the host in the inventory
+    - ``platform``: platform the task was selected for
+    - ``connection``: name of the connection the task was selected for
+    - ``task_name``: module and qualified name of the task selected for the host
 
     """
 
-    def __init__(self, operation: str, message: str) -> None:
+    host_name: str | None = None
+    platform: str | None = None
+    connection: str | None = None
+    task_name: str | None = None
+
+    def __init__(self, operation: str | None, message: str) -> None:
         self.operation = operation
         super().__init__(message)
+
+    def __reduce__(self) -> tuple[Any, ...]:
+        if sys.version_info >= (3, 11):
+            state = self.__getstate__()
+        else:
+            # Python 3.10 has no default object.__getstate__. Read the descriptors
+            # directly so private slots and slots inherited from a base are included.
+            slots = {
+                name: descriptor.__get__(self)
+                for base in type(self).__mro__
+                for name, descriptor in vars(base).items()
+                if isinstance(descriptor, MemberDescriptorType) and hasattr(self, name)
+            }
+            state = (self.__dict__, slots)
+        return (_rebuild_operation_error, (type(self), self.args), state)
+
+    def __setstate__(
+        self, state: dict[str, Any] | tuple[dict[str, Any] | None, dict[str, Any]] | None
+    ) -> None:
+        if isinstance(state, tuple):
+            attributes, slots = state
+            for name, value in slots.items():
+                setattr(self, name, value)
+        else:
+            attributes = state
+        if attributes is not None:
+            self.__dict__.update(attributes)
+
+
+class OperationUnsupportedInputError(OperationError):
+    """Raised by a task that cannot do what an input field of its Operation asks.
+
+    A task raises it instead of ignoring the field or changing its value, for example
+    when a platform reverts a commit only after a multiple of 60 seconds. Only the host
+    of the task fails, and the caller reads ``field`` to decide what to do.
+
+    Arguments:
+        field: Name of the input field
+        reason: Why the task cannot do what the field asks
+        operation: Name of the Operation; Nornir sets it when the task raises the error
+
+    """
+
+    def __init__(self, field: str, reason: str, *, operation: str | None = None) -> None:
+        self.field = field
+        self.reason = reason
+        super().__init__(operation, f"cannot honor input {field!r}: {reason}")
+
+    def __str__(self) -> str:
+        return _with_operation(self, super().__str__())
+
+
+class OperationDeviceRejectedError(OperationError):
+    """Raised by a task when the device rejects the action of its Operation.
+
+    A subclass names the rejected action in ``action``, for example
+    ``action = "the commit"``.
+
+    Arguments:
+        device_output: What the device returned, when it is known
+        operation: Name of the Operation; Nornir sets it when the task raises the error
+
+    """
+
+    action: ClassVar[str] = "the action"
+
+    def __init__(self, device_output: str | None = None, *, operation: str | None = None) -> None:
+        self.device_output = device_output
+        message = f"the device rejected {self.action}"
+        if device_output is not None:
+            message += f"\n{device_output}"
+        super().__init__(operation, message)
+
+    def __str__(self) -> str:
+        return _with_operation(self, super().__str__())
 
 
 class OperationInputError(OperationError):
@@ -478,12 +614,12 @@ class OperationInputError(OperationError):
         where = f" on host {host_name!r}" if host_name is not None else ""
         super().__init__(operation, f"invalid input for operation {operation!r}{where}: {reason}")
 
-    def __reduce__(self) -> tuple[type[OperationInputError], tuple[str, str, str | None]]:
-        return (type(self), (self.operation, self.reason, self.host_name))
-
 
 class OperationOutputError(OperationError):
     """Raised for one host when its task returns a value of the wrong type."""
+
+    task_name: str
+    host_name: str
 
     def __init__(
         self,
@@ -503,24 +639,14 @@ class OperationOutputError(OperationError):
             f"{returned_type!r}, expected {expected_type!r}.",
         )
 
-    def __reduce__(self) -> tuple[type[OperationOutputError], tuple[str, str, str, str, str]]:
-        return (
-            type(self),
-            (
-                self.operation,
-                self.task_name,
-                self.returned_type,
-                self.expected_type,
-                self.host_name,
-            ),
-        )
-
 
 class OperationNotRegisteredError(OperationError):
     """Raised when no task is registered for an Operation, a platform and a connection.
 
     For a host with no platform, ``platform`` is ``None`` and the message says so.
     """
+
+    connection: str
 
     def __init__(
         self,
@@ -548,17 +674,6 @@ class OperationNotRegisteredError(OperationError):
                 f"with connection {connection!r}{where}. Registered for {operation!r}: {known}."
             )
         super().__init__(operation, message)
-
-    def __reduce__(
-        self,
-    ) -> tuple[
-        type[OperationNotRegisteredError],
-        tuple[str, str | None, str, tuple[str, ...], str | None],
-    ]:
-        return (
-            type(self),
-            (self.operation, self.platform, self.connection, self.registered, self.host_name),
-        )
 
 
 class OperationAlreadyRegisteredError(OperationError):
@@ -588,11 +703,6 @@ class OperationAlreadyRegisteredError(OperationError):
             )
         super().__init__(operation, message)
 
-    def __reduce__(
-        self,
-    ) -> tuple[type[OperationAlreadyRegisteredError], tuple[str, str | None, str, str]]:
-        return (type(self), (self.operation, self.key, self.existing, self.new))
-
 
 class OperationConnectionNotSetError(OperationError):
     """Raised when an Operation is run with no connection given or configured."""
@@ -603,9 +713,6 @@ class OperationConnectionNotSetError(OperationError):
             f"no connection for operation {operation!r}: pass connection= or set "
             "core.operation_connection.",
         )
-
-    def __reduce__(self) -> tuple[type[OperationConnectionNotSetError], tuple[str]]:
-        return (type(self), (self.operation,))
 
 
 class OperationEntryPointError(OperationError):
@@ -620,9 +727,6 @@ class OperationEntryPointError(OperationError):
             f"distribution {distribution!r} declares entry point {entry_point!r}: {reason}",
         )
 
-    def __reduce__(self) -> tuple[type[OperationEntryPointError], tuple[str, str, str, str]]:
-        return (type(self), (self.operation, self.distribution, self.entry_point, self.reason))
-
 
 class OperationContractNotFoundError(OperationError):
     """Raised when an Operation is run by a name that no Operation class defines."""
@@ -634,11 +738,6 @@ class OperationContractNotFoundError(OperationError):
             operation,
             f"no Operation named {operation!r} is defined. Known Operations: {known}.",
         )
-
-    def __reduce__(
-        self,
-    ) -> tuple[type[OperationContractNotFoundError], tuple[str, tuple[str, ...]]]:
-        return (type(self), (self.operation, self.registered))
 
 
 class NornirNoValidInventoryError(Exception):

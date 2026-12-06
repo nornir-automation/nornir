@@ -167,6 +167,18 @@ Run one action across vendors with Operations
   host. ``results()`` gives the final result of each host.
 * ``nr.submit_operation()``, ``nr.arun_operation()`` and ``nr.asubmit_operation()``
   follow the rules of ``submit``, ``astream`` and ``asubmit``.
+* ``GetVersion.register(platform=..., connection=..., task=...)`` registers a task from
+  the Operation class. A type checker then compares the task with the input model and
+  the output model. ``OperationRegistry.register()``, used in the example below, still
+  works.
+* ``task.run_operation()`` and ``task.arun_operation()`` run an Operation from within a
+  task, for the host of the task.
+* A task raises ``OperationUnsupportedInputError`` when the platform cannot do what an
+  input field asks, and ``OperationDeviceRejectedError`` when the device rejects the
+  action.
+* An ``OperationError`` in the result of a failed host has the attributes ``host_name``,
+  ``platform``, ``connection`` and ``task_name``. They name the host and the task that
+  Nornir selected for it.
 
 In this example, replace ``ios`` with a platform of your inventory, and ``netmiko`` with
 the connection that your task uses:
@@ -221,6 +233,20 @@ What to check:
   True}, connection="netmiko")``, raises ``OperationInputError`` before any host starts.
 * If you set ``core.operation_connection`` in the configuration file, you do not need
   ``connection=`` in each call.
+* Replace the ``OperationRegistry.register(...)`` call with
+  ``GetVersion.register(platform="ios", connection="netmiko", task=ios_get_version)``.
+  The result is the same. Then change the annotation of ``params`` in the task to
+  another class: the type checker reports the ``register`` call.
+* Raise ``OperationUnsupportedInputError("detail", "not on this platform")`` in the task
+  when ``params.detail`` is true, and run the Operation with
+  ``GetVersionInput(detail=True)``. Only the hosts of that platform fail. For each one,
+  ``res.exception.field`` is ``"detail"``, ``res.exception.host_name`` is the name of
+  the host, and ``res.exception.task_name`` ends with ``ios_get_version``.
+* Raise a ``ValueError`` in the task. On Python 3.11 and later, the text in
+  ``res.result`` ends with a line that names the Operation, the host, the task, the
+  platform and the connection.
+* If your package defines subclasses of ``OperationError``, copy and pickle one of them.
+  A subclass with keyword-only arguments needs no ``__reduce__`` method.
 * If you write plugins, declare your tasks in the ``nornir.plugins.operation_tasks``
   entry-point group, and check that ``OperationRegistry.operations()`` lists them.
 

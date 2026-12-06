@@ -73,3 +73,70 @@ def test_an_input_of_another_model_is_rejected(tmp_path: Path) -> None:
     )
 
     assert "No overload variant" in report or "incompatible type" in report
+
+
+REGISTER_PRELUDE = """
+    from nornir.core.task import Task
+    from tests.core.operations_helpers import (
+        BackupInput, BackupOutput, GetConfig, GetConfigInput, GetConfigOutput,
+    )
+"""
+
+
+def test_registering_a_task_that_returns_another_model_is_rejected(tmp_path: Path) -> None:
+    report = check(
+        tmp_path,
+        REGISTER_PRELUDE
+        + """
+    def task(task: Task, params: GetConfigInput) -> BackupOutput:
+        return BackupOutput(written="/b")
+
+    GetConfig.register(platform="ios", connection="napalm", task=task)
+    """,
+    )
+
+    assert 'Argument "task" to "register" of "Operation" has incompatible type' in report
+
+
+def test_registering_a_task_that_takes_another_input_model_is_rejected(tmp_path: Path) -> None:
+    report = check(
+        tmp_path,
+        REGISTER_PRELUDE
+        + """
+    def task(task: Task, params: BackupInput) -> GetConfigOutput:
+        return GetConfigOutput(config=params.path)
+
+    GetConfig.register(platform="ios", connection="napalm", task=task)
+    """,
+    )
+
+    assert 'Argument "task" to "register" of "Operation" has incompatible type' in report
+
+
+def test_registering_a_task_without_a_params_argument_is_rejected(tmp_path: Path) -> None:
+    report = check(
+        tmp_path,
+        REGISTER_PRELUDE
+        + """
+    def task(task: Task, options: GetConfigInput) -> GetConfigOutput:
+        return GetConfigOutput(config=options.retrieve)
+
+    GetConfig.register(platform="ios", connection="napalm", task=task)
+    """,
+    )
+
+    assert 'Argument "task" to "register" of "Operation" has incompatible type' in report
+
+
+def test_a_subtask_input_of_another_model_is_rejected(tmp_path: Path) -> None:
+    report = check(
+        tmp_path,
+        REGISTER_PRELUDE
+        + """
+    def task(task: Task) -> None:
+        task.run_operation(GetConfig, BackupInput(path="/b"))
+    """,
+    )
+
+    assert "snippet.py:8: error:" in report
+    assert "Found 1 error" in report
