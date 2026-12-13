@@ -39,6 +39,7 @@ nornir/core/          inventory, task dispatch, config, plugin registry — the 
 nornir/core/plugins/  the plugin Protocol contracts and the registry
 nornir/plugins/       the only in-tree reference plugins: SimpleInventory, SerialRunner,
                       ThreadedRunner. Adding another needs maintainer approval.
+nornir/.agents/skills/ agent skills for Nornir users; shipped in the wheel (see Gotchas)
 tests/                pytest suite, mirroring the package layout; YAML fixtures alongside
 docs/tutorial/        learning-oriented notebooks (executed in CI)
 docs/howto/           task-oriented notebooks and guides (executed in CI)
@@ -104,6 +105,10 @@ shell semantics.
   tree — but the result is committed. Adding or removing a module under `nornir/` therefore
   changes tracked files: run `make docs` and commit what it regenerates. Never hand-edit those
   `.rst` files.
+- There are two skill folders, for different readers. `.agents/skills/` at the repo root holds
+  contributor skills (Spec Kit) and never ships. `nornir/.agents/skills/` holds skills for people
+  who use Nornir: they ship in the wheel, `uvx library-skills` installs them from a user's
+  environment, and they follow the same rules as `docs/` (constitution, Principle V).
 - `docs/configuration/generated/` is gitignored; `docs/configuration/parameters.rst` is not.
 - The core takes no new runtime dependency to serve a single plugin's use case. Runtime deps live
   in `[project.dependencies]` and are currently just `ruamel.yaml`.
@@ -141,6 +146,8 @@ an adapter. Only genuinely Claude-specific files (settings, hooks, subagents) ar
 1. `make tests` passes (all five gates).
 2. Tests cover the change; a fix has a test that failed before it.
 3. Docs updated under `docs/` if behaviour changed, with notebooks re-executed if touched.
-4. `CHANGELOG.rst` has an entry for anything user-visible, with its issue or PR number.
-5. Generated API `.rst` files committed if modules were added or removed.
-6. Any deliberate deviation from the constitution is stated in the pull request.
+4. Bundled skills under `nornir/.agents/skills/` updated if behaviour or public API they
+   describe changed.
+5. `CHANGELOG.rst` has an entry for anything user-visible, with its issue or PR number.
+6. Generated API `.rst` files committed if modules were added or removed.
+7. Any deliberate deviation from the constitution is stated in the pull request.
