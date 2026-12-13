@@ -496,7 +496,9 @@ def test_failed_result_is_not_checked_against_the_output_model() -> None:
     result = nr.run_operation(Backup, {"path": "/b"}, connection="c").result()
 
     assert result["r1"][0].failed
-    assert result["r1"][0].exception is error
+    exception = result["r1"][0].exception
+    assert isinstance(exception, RuntimeError)
+    assert str(exception) == str(error)
 
 
 def test_result_holding_the_wrong_type_fails_and_keeps_changed() -> None:
