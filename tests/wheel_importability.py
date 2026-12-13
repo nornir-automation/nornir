@@ -4,7 +4,14 @@ import shutil
 import subprocess  # noqa: S404
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
+SKILLS_DIRECTORY = ("nornir", ".agents", "skills")
 
 IMPORT_CHECK = """
 import pathlib
@@ -29,6 +36,21 @@ def find_built_wheel(dist_directory: Path) -> Path:
     return wheels[0]
 
 
+def find_source_skill_files(repository: Path) -> list[str]:
+    skills_root = repository.joinpath(*SKILLS_DIRECTORY)
+    if not any(skills_root.glob("*/SKILL.md")):
+        raise RuntimeError(f"No SKILL.md found under {skills_root}")
+    return sorted(
+        path.relative_to(repository).as_posix() for path in skills_root.rglob("*") if path.is_file()
+    )
+
+
+def find_missing_skill_files(wheel: Path, skill_files: Iterable[str]) -> list[str]:
+    with zipfile.ZipFile(wheel) as archive:
+        wheel_files = set(archive.namelist())
+    return [name for name in skill_files if name not in wheel_files]
+
+
 def find_environment_python(environment: Path) -> Path:
     candidates = (
         environment / "bin" / "python",
@@ -47,6 +69,9 @@ def run(command: tuple[str, ...], *, cwd: Path) -> None:
 def main() -> None:
     repository = Path(__file__).resolve().parents[1]
     wheel = find_built_wheel(repository / "dist")
+    missing = find_missing_skill_files(wheel, find_source_skill_files(repository))
+    if missing:
+        raise RuntimeError(f"Skill files missing from {wheel.name}: {', '.join(missing)}")
     uv = shutil.which("uv")
     if uv is None:
         raise RuntimeError("uv is required to verify the built wheel")
@@ -65,7 +90,7 @@ def main() -> None:
         outside_checkout.mkdir()
         run((str(python), "-I", "-c", IMPORT_CHECK), cwd=outside_checkout)
 
-    sys.stdout.write(f"Verified isolated import from {wheel.name}\n")
+    sys.stdout.write(f"Verified isolated import and bundled skills from {wheel.name}\n")
 
 
 if __name__ == "__main__":

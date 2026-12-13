@@ -48,6 +48,10 @@ Unreleased
   before. Other generator tasks keep ``Any``, because they can end by yielding a
   ``Result`` of any type. Type checkers do not check that an ``async def`` task yields its
   final ``Result``: a task that ends without one records ``None`` as its result (#1135)
+- The ``nornir`` package now includes agent skills for coding agents, in
+  ``nornir/.agents/skills/``: ``nornir-writing-tasks``, ``nornir-sync-and-async`` and
+  ``nornir-choosing-connection-plugins``. Install them with ``uvx library-skills``. See
+  "Installing the Nornir agent skills" in the how-to guides.
 
 3.7.0b1 - November 25, 2026
 ---------------------------
