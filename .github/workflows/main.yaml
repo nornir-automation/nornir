@@ -96,19 +96,3 @@ jobs:
       - name: Report coverage
         uses: coverallsapp/github-action@v2
         if: ${{ matrix.platform == 'ubuntu-latest' && matrix.python-version == '3.11' }}
-
-#  release:
-#    name: Releasing to pypi
-#    runs-on: ubuntu-latest
-#    steps:
-#      - uses: actions/checkout@v6
-#      - name: Install uv
-#        uses: astral-sh/setup-uv@v8.2.0
-#      - name: Build
-#        run: uv build
-#      - name: Publish package
-#        if: github.event_name == 'push' && startsWith(github.event.ref, 'refs/tags')
-#        uses: pypa/gh-action-pypi-publish@release/v1
-#        with:
-#          user: __token__
-#          password: ${{ secrets.pypi_password }}
