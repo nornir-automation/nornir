@@ -1,28 +1,24 @@
 <!--
-Sync Impact Report — v1.1.0
+Sync Impact Report — v1.2.0
 =====================================
-Version change: 1.0.0 → 1.1.0
+Version change: 1.1.0 → 1.2.0 (MINOR: Principle V guidance materially expanded)
 
-Amendment incorporating maintainer review on PR #1094 (ogenstad):
+Modified principles:
+  - V. Executable, Current Documentation: the agent skills bundled under
+    nornir/.agents/skills/ are documentation. A change to behaviour or public API that a skill
+    describes updates the skill in the same pull request; skills describe only APIs in the
+    release they ship with; removed APIs are removed from skills and deprecated APIs are not
+    recommended. The skills ship in the wheel and `make wheel` checks that they are there.
 
-- Principle IV: inherently platform-specific functionality is directed out of tree as a plugin
-  (aligning with Principle II) rather than merely being declared in the pull request.
-- Quality Gates / Dependency policy: development dependencies MAY be pinned or range-constrained
-  in pyproject.toml — nothing downstream is affected and the constraint doubles as a quick
-  reference — while runtime dependencies stay as loose as possible for broad installation.
-  Prose documents no longer cite dependency versions; pyproject.toml and uv.lock are the
-  reference. This resolves the former TODO(DEV_DEPENDENCY_PINS) in favour of the pins, and
-  drops the ruff-only exact-pin special case.
+Added sections: none. Removed sections: none.
 
 Propagation status:
-  ✅ CONTRIBUTING.rst — "Updating dependencies" pinning guidelines rewritten to match.
-  ✅ AGENTS.md — the "known drift" caveat replaced by the ratified policy, version numbers removed.
+  ✅ AGENTS.md — "Definition of done" and the repository map mention the bundled skills.
+  ✅ CONTRIBUTING.rst — documentation guidance mentions the bundled skills.
   ✅ .specify/templates/ — no constitution-specific text to keep in sync; no edit needed.
 
 Deferred TODOs:
-  - TODO(COMMIT_CONVENTION): Conventional Commits is stated as a forward requirement. Recent
-    history does not follow it (16 of the last 60 subjects carry a type prefix), so the rule
-    binds new work rather than describing existing history.
+  - TODO(COMMIT_CONVENTION): carried over from v1.1.0, unchanged.
 -->
 
 # Nornir Constitution
@@ -98,8 +94,17 @@ User-visible changes MUST update the relevant page under `docs/` and add a `CHAN
 Tutorial and how-to notebooks MUST contain genuine verified output — never hand-written, edited, or
 stale sample output.
 
+The agent skills under `nornir/.agents/skills/` are documentation too. They ship inside the wheel,
+so every release carries the skills for that release, and `make wheel` fails if a skill is
+missing from the built wheel. A pull request that changes behaviour or public API described in a
+bundled skill MUST update that skill in the same pull request. A skill MUST NOT describe an API
+that is not in the release it ships with, and an API that is removed MUST be removed from every
+skill that mentions it. A deprecated API MUST NOT be recommended in a skill.
+
 **Rationale**: Notebook outputs are executed in CI precisely so documentation cannot drift away
-from behaviour. Prose that is not executed is prose that will eventually lie.
+from behaviour. Prose that is not executed is prose that will eventually lie. Bundled skills are
+read by coding agents that act on them without checking, so a stale skill produces wrong code in
+users' projects rather than a confused reader.
 
 ### VI. Stable Public API, Semantic Versioning
 
@@ -194,4 +199,4 @@ principles above. Any deliberate deviation MUST be recorded in the pull request 
 justification and, when it affects design, in the Complexity Tracking table of the feature's
 `plan.md`.
 
-**Version**: 1.1.0 | **Ratified**: 2026-08-22 | **Last Amended**: 2026-09-06
+**Version**: 1.2.0 | **Ratified**: 2026-08-22 | **Last Amended**: 2026-12-13
