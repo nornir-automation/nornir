@@ -51,7 +51,7 @@ Unreleased
 - The ``nornir`` package now includes agent skills for coding agents, in
   ``nornir/.agents/skills/``: ``nornir-writing-tasks``, ``nornir-sync-and-async`` and
   ``nornir-choosing-connection-plugins``. Install them with ``uvx library-skills``. See
-  "Installing the Nornir agent skills" in the how-to guides.
+  "Installing the Nornir agent skills" in the how-to guides (#1139).
 
 3.7.0b1 - November 25, 2026
 ---------------------------
