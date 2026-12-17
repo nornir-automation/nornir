@@ -147,6 +147,9 @@ the event loop. Keep these resource ownership rules inside the plugin:
   cancelled opening attempt.
 * Clear the plugin's transport state while closing so repeated cleanup remains
   safe.
+* Release the transport in ``close`` and ``aclose`` even when they fail or are
+  cancelled. Nornir removes the connection from the host before closing it and
+  does not call either method again for that instance.
 
 Nornir publishes a plugin into a host cache only after opening succeeds. A failed
 or cancelled ``aopen`` is not cached, but releasing resources acquired inside
@@ -157,16 +160,23 @@ Await :meth:`~nornir.core.inventory.Host.aclose_connection` or
 connections may be present. Asynchronous cleanup closes a connection bound to
 sync mode through its synchronous ``close`` and a connection bound to asyncio
 mode through ``aclose``, so one call cleans up a mixed host. That synchronous
-``close`` runs inline on the event loop and blocks it until it returns, like a
-synchronous subtask. If an async close fails or is cancelled, Nornir
-retains that cached connection and its metadata so cleanup can be retried. Bulk
+``close`` runs in a worker thread, so the event loop keeps running while it
+closes; if the cleanup is cancelled, ``close`` keeps running in that thread
+until it returns. That thread is usually not the one that ran ``open``, as with
+``ThreadedRunner``, so ``close`` must not depend on running in the same thread
+as ``open``, for example by calling ``signal.signal`` or by reading state stored
+with ``threading.local``. As in synchronous cleanup, Nornir removes a connection and its
+metadata from the host before closing it, so the connection is removed even when
+closing fails or is cancelled, and the next ``get_connection`` or
+``aget_connection`` opens a new connection. Bulk
 cleanup, synchronous or asynchronous, attempts the remaining connections after
 an error, logs each later error, and then raises the first one; the synchronous
 :meth:`~nornir.core.inventory.Host.close_connections` therefore closes every
 sync-bound connection before raising the mode error for an asyncio-bound one.
-Cancellation of asynchronous cleanup propagates immediately. Retry failed
-Nornir-level cleanup with ``on_failed=True``, or invoke host cleanup directly,
-because the default Nornir selection excludes failed hosts.
+Cancellation of asynchronous cleanup propagates immediately. The default host
+selection of :meth:`~nornir.core.Nornir.aclose_connections` excludes hosts
+marked as failed; pass ``on_failed=True``, or use ``async with nr``, to close
+their connections too.
 
 Callers must serialize get, open, close, and connection use for a name while that
 name is closing. Concurrent cleanup and use of the same connection are not

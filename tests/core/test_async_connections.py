@@ -4,6 +4,7 @@ import asyncio
 import copy
 import logging
 import pickle  # noqa: S403 - this test verifies trusted local Host serialization.
+import time
 from typing import TYPE_CHECKING, Any, ClassVar
 
 import pytest
@@ -33,6 +34,7 @@ from nornir.core.inventory import (
 )
 from nornir.core.plugins.connections import (
     AsyncCapabilityConnectionPlugin,
+    CapabilityConnectionPlugin,
     CapabilityConnectionPluginRegister,
     ConnectionCapability,
     ConnectionPlugin,
@@ -230,6 +232,19 @@ class FailingSyncClosePlugin(SyncPlugin):
         raise RuntimeError("sync close failed")
 
 
+class FailingAsyncClosePlugin(AsyncPlugin):
+    instances: ClassVar[list[Any]] = []
+    fail_close: ClassVar[bool] = True
+
+
+class FailingAsyncCloseDualPlugin(DualPlugin):
+    instances: ClassVar[list[Any]] = []
+
+    async def aclose(self) -> None:
+        await asyncio.sleep(0)
+        raise RuntimeError("close failed")
+
+
 @pytest.fixture(autouse=True)
 def isolated_connection_registries() -> Iterator[None]:
     legacy_available = ConnectionPluginRegister.available
@@ -245,6 +260,8 @@ def isolated_connection_registries() -> Iterator[None]:
         DualPlugin,
         MutableCapabilitiesPlugin,
         FailingSyncClosePlugin,
+        FailingAsyncClosePlugin,
+        FailingAsyncCloseDualPlugin,
     ):
         plugin.instances.clear()
     AsyncPlugin.open_gate = None
@@ -870,36 +887,145 @@ def test_sync_close_removes_instance_and_metadata_even_when_close_fails() -> Non
         host.close_connection("failing")
 
 
-def test_async_close_failure_and_cancellation_retain_state_for_retry() -> None:
+@pytest.mark.parametrize(
+    ("plugin", "mode", "message"),
+    [
+        (FailingAsyncClosePlugin, "asyncio", "close failed"),
+        (FailingAsyncCloseDualPlugin, "asyncio", "close failed"),
+        (FailingSyncClosePlugin, "sync", "sync close failed"),
+    ],
+    ids=["async-only", "dual-in-asyncio-mode", "sync-mode"],
+)
+def test_failed_async_close_removes_the_connection_so_the_next_get_opens_a_new_one(
+    plugin: type[CapabilityConnectionPlugin], mode: ConnectionCapability, message: str
+) -> None:
+    async def get(host: Host, config: Config) -> object:
+        if mode == "asyncio":
+            return await host.aget_connection("conn", config)
+        return host.get_connection("conn", config)
+
+    async def scenario() -> None:
+        host = Host("host")
+        config = Config()
+        CapabilityConnectionPluginRegister.register("conn", plugin)
+        first = await get(host, config)
+
+        with pytest.raises(RuntimeError, match=message):
+            await host.aclose_connection("conn")
+
+        assert host.connection_mode("conn") is None
+        second = await get(host, config)
+        assert second is not first
+        assert host.connection_mode("conn") == mode
+
+    asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("legacy", [True, False], ids=["legacy", "sync-capability"])
+def test_async_close_keeps_the_event_loop_running_during_a_synchronous_close(
+    legacy: bool,
+) -> None:
+    loop_steps = 0
+    loop_steps_during_close: list[int] = []
+
+    def slow_close() -> None:
+        before = loop_steps
+        time.sleep(0.1)
+        loop_steps_during_close.append(loop_steps - before)
+
+    class SlowLegacyPlugin(LegacyPlugin):
+        instances: ClassVar[list[Any]] = []
+
+        def close(self) -> None:
+            slow_close()
+
+    class SlowSyncPlugin(SyncPlugin):
+        instances: ClassVar[list[Any]] = []
+
+        def close(self) -> None:
+            slow_close()
+
+    async def count_loop_steps() -> None:
+        nonlocal loop_steps
+        while True:
+            loop_steps += 1
+            await asyncio.sleep(0)
+
+    async def scenario() -> None:
+        host = Host("host")
+        if legacy:
+            ConnectionPluginRegister.register("slow", SlowLegacyPlugin)
+        else:
+            CapabilityConnectionPluginRegister.register("slow", SlowSyncPlugin)
+        host.get_connection("slow", Config())
+        counter = asyncio.create_task(count_loop_steps())
+        await asyncio.sleep(0)
+        try:
+            await host.aclose_connection("slow")
+        finally:
+            counter.cancel()
+
+        assert loop_steps_during_close != [0]
+        assert len(loop_steps_during_close) == 1
+        assert host.connection_mode("slow") is None
+
+    asyncio.run(scenario())
+
+
+def test_successful_async_open_caches_the_connection_even_if_its_sync_methods_change() -> None:
+    class ChangesSyncMethodsWhileOpening(DualPlugin):
+        instances: ClassVar[list[Any]] = []
+
+        async def aopen(
+            self,
+            hostname: str | None,
+            username: str | None,
+            password: str | None,
+            port: int | None,
+            platform: str | None,
+            extras: dict[str, Any] | None = None,
+            configuration: Config | None = None,
+        ) -> None:
+            await super().aopen(hostname, username, password, port, platform, extras, configuration)
+            # A plugin that replaces its own synchronous close while opening.
+            vars(self)["close"] = None
+
+    async def scenario() -> None:
+        host = Host("host")
+        CapabilityConnectionPluginRegister.register("changing", ChangesSyncMethodsWhileOpening)
+
+        await host.aopen_connection("changing", Config())
+
+        assert host.connection_mode("changing") == "asyncio"
+        await host.aclose_connection("changing")
+        plugin = ChangesSyncMethodsWhileOpening.instances[0]
+        assert (plugin.async_opened, plugin.async_closed) == (1, 1)
+        assert host.connection_mode("changing") is None
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_async_close_removes_the_connection_so_the_next_get_opens_a_new_one() -> None:
     async def scenario() -> None:
         host = Host("host")
         CapabilityConnectionPluginRegister.register("async", AsyncPlugin)
-        await host.aget_connection("async", Config())
+        first = await host.aget_connection("async", Config())
         plugin = AsyncPlugin.instances[0]
 
-        AsyncPlugin.fail_close = True
-        with pytest.raises(RuntimeError, match="close failed"):
-            await host.aclose_connection("async")
-        assert host._async_connections["async"] is plugin
-
-        AsyncPlugin.fail_close = False
         close_started = asyncio.Event()
-        close_gate = asyncio.Event()
         AsyncPlugin.close_started = close_started
-        AsyncPlugin.close_gate = close_gate
+        AsyncPlugin.close_gate = asyncio.Event()
         close = asyncio.create_task(host.aclose_connection("async"))
         await close_started.wait()
         close.cancel()
         with pytest.raises(asyncio.CancelledError):
             await close
-        assert host._async_connections["async"] is plugin
-        assert plugin.close_cancelled == 1
 
+        assert plugin.close_cancelled == 1
+        assert host.connection_mode("async") is None
         AsyncPlugin.close_started = None
         AsyncPlugin.close_gate = None
-        await host.aclose_connection("async")
-        assert "async" not in host._async_connections
-        assert "async" not in host._capability_connections
+        assert await host.aget_connection("async", Config()) is not first
 
     asyncio.run(scenario())
 
@@ -934,24 +1060,11 @@ def test_async_bulk_cleanup_closes_both_stores_through_each_bound_mode() -> None
     asyncio.run(scenario())
 
 
-def test_cancelled_async_close_retry_preserves_replacement_and_clears_old_metadata() -> None:
+def test_async_close_keeps_a_replacement_cached_while_the_old_connection_closes() -> None:
     class ReplacingDual(DualPlugin):
         instances: ClassVar[list[Any]] = []
 
-        def __init__(self) -> None:
-            super().__init__()
-            self.close_attempts = 0
-            self.close_cancelled = 0
-
         async def aclose(self) -> None:
-            self.close_attempts += 1
-            if self.close_attempts == 1:
-                close_started.set()
-                try:
-                    await close_gate.wait()
-                except asyncio.CancelledError:
-                    self.close_cancelled += 1
-                    raise
             host.connections["dual"] = replacement
             await asyncio.sleep(0)
             self.async_closed += 1
@@ -960,16 +1073,6 @@ def test_cancelled_async_close_retry_preserves_replacement_and_clears_old_metada
         CapabilityConnectionPluginRegister.register("dual", ReplacingDual)
         await host.aget_connection("dual", Config())
         plugin: ReplacingDual = ReplacingDual.instances[0]
-
-        closing = asyncio.create_task(host.aclose_connection("dual"))
-        await close_started.wait()
-        closing.cancel()
-        with pytest.raises(asyncio.CancelledError):
-            await closing
-
-        assert host.connections["dual"] is plugin
-        assert host._capability_connections["dual"].plugin is plugin
-        assert plugin.close_cancelled == 1
 
         await host.aclose_connection("dual")
 
@@ -980,8 +1083,6 @@ def test_cancelled_async_close_retry_preserves_replacement_and_clears_old_metada
 
     host = Host("host")
     replacement = LegacyPlugin()
-    close_started = asyncio.Event()
-    close_gate = asyncio.Event()
     asyncio.run(scenario())
 
 
@@ -1081,7 +1182,7 @@ def test_async_bulk_cleanup_attempts_all_and_raises_first_ordinary_error(
         assert FirstFailure.instances[0].closed == 0
         assert SecondFailure.instances[0].closed == 0
         assert SyncPlugin.instances[0].closed == 1
-        assert set(host._async_connections) == {"first", "second"}
+        assert host._async_connections == {}
         assert host.connections == {}
         [record] = inventory_log.records
         assert record.getMessage() == "Host 'host': closing connection 'second' also failed"
@@ -1109,7 +1210,7 @@ def test_async_bulk_cleanup_propagates_cancellation_without_later_attempts() -> 
         with pytest.raises(asyncio.CancelledError):
             await host.aclose_connections()
 
-        assert "cancel" in host._async_connections
+        assert "cancel" not in host._async_connections
         assert "later" in host._async_connections
         assert AsyncPlugin.instances[0].closed == 0
 

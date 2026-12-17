@@ -907,6 +907,16 @@ class Host(InventoryElement):  # noqa: PLR0904 - the public lifecycle API adds f
             raise ConnectionPluginContractError(
                 conn_name, "validated asyncio operations are no longer available"
             )
+        # A dual plugin goes into the public cache, so it must also be a ConnectionPlugin.
+        # Check it here, before opening: a check after a successful open could only fail
+        # by leaving an open connection that no cache holds and nothing closes.
+        dual_obj: DualCapabilityConnectionPlugin | None = None
+        if "sync" in capabilities:
+            if not _is_dual_capability_plugin(conn_obj):
+                raise ConnectionPluginContractError(
+                    conn_name, "validated dual operations are no longer available"
+                )
+            dual_obj = conn_obj
 
         if default_to_host_attributes:
             conn_params = self.get_connection_parameters(conn_name)
@@ -929,7 +939,7 @@ class Host(InventoryElement):  # noqa: PLR0904 - the public lifecycle API adds f
                 extras=extras,
                 configuration=configuration,
             )
-            self._publish_async_opened(conn_name, conn_obj, capabilities)
+            self._publish_async_opened(conn_name, conn_obj, dual_obj, capabilities)
         except Exception as error:
             # Waiters receive the same failure; mark it retrieved so asyncio does not
             # log an unretrieved exception when nobody was waiting.
@@ -948,14 +958,11 @@ class Host(InventoryElement):  # noqa: PLR0904 - the public lifecycle API adds f
         self,
         conn_name: str,
         conn_obj: AsyncCapabilityConnectionPlugin,
+        dual_obj: DualCapabilityConnectionPlugin | None,
         capabilities: frozenset[ConnectionCapability],
     ) -> None:
-        if "sync" in capabilities:
-            if not _is_dual_capability_plugin(conn_obj):
-                raise ConnectionPluginContractError(
-                    conn_name, "validated dual operations are no longer available"
-                )
-            self.connections[conn_name] = conn_obj
+        if dual_obj is not None:
+            self.connections[conn_name] = dual_obj
         else:
             self._async_connections[conn_name] = conn_obj
         self._capability_connections[conn_name] = _CapabilityConnectionState(
@@ -994,7 +1001,13 @@ class Host(InventoryElement):  # noqa: PLR0904 - the public lifecycle API adds f
         """Close one connection through the mode that opened it.
 
         A connection bound to asyncio mode is closed by awaiting ``aclose``; a connection
-        bound to sync mode is closed by calling ``close``, so mixed cleanup needs one call.
+        bound to sync mode is closed by calling ``close`` in a worker thread, so a slow
+        ``close`` does not block the event loop, and mixed cleanup needs one call.
+
+        As in :py:meth:`close_connection`, the connection is removed from the host before
+        it is closed. It is removed even when closing fails or is cancelled, and the next
+        get opens a new connection. A cancelled synchronous ``close`` keeps running in its
+        worker thread until it returns.
 
         Raises:
             ConnectionNotOpen: if the connection is not open
@@ -1006,29 +1019,29 @@ class Host(InventoryElement):  # noqa: PLR0904 - the public lifecycle API adds f
         async_conn = self._async_connections.get(conn_name)
         if async_conn is not None:
             self._private_capability_state(conn_name, async_conn)
-            await async_conn.aclose()
-            if self._async_connections.get(conn_name) is async_conn:
-                self._async_connections.pop(conn_name)
+            self._async_connections.pop(conn_name)
             self._remove_capability_state(conn_name, async_conn)
+            await async_conn.aclose()
             return
 
         conn_obj = self.connections.get(conn_name)
         if conn_obj is None:
             raise ConnectionNotOpen(conn_name)
         state = self._public_capability_state(conn_name, conn_obj)
+        async_plugin: AsyncCapabilityConnectionPlugin | None = None
         if state is not None and state.mode == "asyncio":
-            plugin = state.plugin
-            if not _is_async_capability_plugin(plugin):
+            if not _is_async_capability_plugin(state.plugin):
                 raise ConnectionPluginContractError(
                     conn_name, "cached asyncio operations are no longer available"
                 )
-            await plugin.aclose()
-        else:
-            conn_obj.close()
+            async_plugin = state.plugin
 
-        if self.connections.get(conn_name) is conn_obj:
-            self.connections.pop(conn_name)
+        self.connections.pop(conn_name)
         self._remove_capability_state(conn_name, conn_obj)
+        if async_plugin is not None:
+            await async_plugin.aclose()
+        else:
+            await asyncio.to_thread(conn_obj.close)
 
     def close_connections(self) -> None:
         """Close every connection open on this host, attempting all of them.

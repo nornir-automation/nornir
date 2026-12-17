@@ -809,7 +809,7 @@ def test_async_cleanup_and_context_reject_serial_runner() -> None:
     asyncio.run(exercise())
 
 
-def test_failed_async_cleanup_is_bookkept_and_retryable_on_failed_hosts(
+def test_failed_async_cleanup_is_bookkept_and_removes_the_connection(
     cleanup_plugins: None,
 ) -> None:
     async def exercise() -> None:
@@ -824,20 +824,11 @@ def test_failed_async_cleanup_is_bookkept_and_retryable_on_failed_hosts(
         await nr.aclose_connections()
 
         assert nr.data.failed_hosts == {"host"}
-        assert host.connections == {}
-        assert host._async_connections == {"cleanup-async": plugin}
-        assert host._capability_connections.keys() == {"cleanup-async"}
-
-        CleanupAsyncPlugin.fail_close = False
-        await nr.aclose_connections()
         assert plugin.closed == 0
-        assert host._async_connections == {"cleanup-async": plugin}
-
-        await nr.aclose_connections(on_good=False, on_failed=True)
-        assert plugin.closed == 1
+        assert host.connections == {}
         assert host._async_connections == {}
         assert host._capability_connections == {}
-        assert [event[0] for event in processor.events].count("task_completed") == 3
+        assert [event[0] for event in processor.events].count("task_completed") == 1
 
     asyncio.run(exercise())
 
@@ -862,8 +853,9 @@ def test_failed_async_cleanup_propagates_when_raise_on_error_is_enabled(
 
         assert set(error.value.result.failed_hosts) == {"host"}
         assert nr.data.failed_hosts == set()
+        assert plugin.closed == 0
         assert host.connections == {}
-        assert host._async_connections == {"cleanup-async": plugin}
+        assert host._async_connections == {}
         assert [event[0] for event in processor.events][-1] == "task_instance_completed"
 
     asyncio.run(exercise())
