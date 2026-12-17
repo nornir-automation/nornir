@@ -141,3 +141,18 @@ Alternatively, you can run the whole test suite inside a Docker container matchi
    make docker-tests
 
 You can find commands to run other groups of tests in the ``Makefile``
+
+Releasing
+---------
+
+Publishing a GitHub release publishes the package to `PyPI <https://pypi.org/project/nornir/>`_. Maintainers no longer build or upload the package by hand.
+
+1. Open a pull request that sets ``version`` in ``pyproject.toml``, refreshes ``uv.lock`` with ``uv lock`` and dates the release section of ``CHANGELOG.rst``. Merge it into ``main``.
+2. Create a GitHub release with a tag named ``v`` followed by that version, for example ``v3.7.0``. Mark alpha, beta and release-candidate versions as pre-releases.
+3. Publishing the release starts the ``release nornir`` workflow (``.github/workflows/release.yaml``). The workflow:
+
+   - stops with an error if the tag, without its ``v``, differs from the version in ``pyproject.toml``
+   - builds the sdist and the wheel, and imports the wheel in a clean environment
+   - uploads both files to PyPI through the ``pypi`` GitHub environment, using PyPI trusted publishing, so no PyPI token is stored in GitHub
+
+If the workflow fails before the upload because of a temporary problem, re-run it from the Actions tab. If the fix needs a change to the repository, merge the fix, then delete the release and its tag and create them again, so the tag points at the fixed commit. PyPI never accepts the same version twice, so a fix after a successful upload needs a new version.
