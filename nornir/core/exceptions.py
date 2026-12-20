@@ -388,7 +388,8 @@ class TaskTimeoutError(TaskInterruptedError):
         task_name: Name of the interrupted task
         timeout: The deadline that passed, in seconds
         scope: ``"host"`` for the per-host deadline, ``"run"`` for the run deadline
-        started: ``False`` when the host never started before the run deadline
+        started: ``False`` when the task of the host had not begun when the deadline
+            passed
 
     """
 
@@ -410,7 +411,8 @@ class TaskTimeoutError(TaskInterruptedError):
     def _message(self) -> str:
         subject = f"Task {self.task_name!r} on host {self.host_name!r}"
         if not self.started:
-            return f"{subject} did not start before the run timeout of {self.timeout:g} seconds."
+            deadline = "its per-host timeout" if self.scope == "host" else "the run timeout"
+            return f"{subject} did not start before {deadline} of {self.timeout:g} seconds."
         if self.scope == "host":
             return f"{subject} exceeded its per-host timeout of {self.timeout:g} seconds."
         return f"{subject} exceeded the run timeout of {self.timeout:g} seconds."

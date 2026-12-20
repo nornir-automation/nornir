@@ -4,6 +4,20 @@ Changelog
 Unreleased
 ----------
 
+- Fixed, relative to 3.7.0b1:
+
+  - ``OperationOutputError.task_name`` holds the module and the qualified name of the
+    task, as on every other ``OperationError``. It held the name of the task without
+    the module. The message of the error is unchanged.
+  - The message of ``TaskTimeoutError`` names the per-host timeout for a host whose
+    per-host deadline passed before its task began. It named the run timeout.
+  - The ``OperationInputError`` raised by ``Task.run_operation`` and
+    ``Task.arun_operation`` for an input of the wrong type no longer offers a callable,
+    which these methods do not accept. The same applies when a ``params`` callable
+    returns a value of the wrong type.
+  - ``Host.aget_connection`` no longer makes Python 3.14 log "exception in shielded
+    future" when a call that waits for a connection to open is cancelled and the open
+    then fails.
 - Operations, after the first catalog of Operations was written outside the core (#1137):
 
   - ``Operation.register(platform=..., connection=..., task=...)`` registers a task from
