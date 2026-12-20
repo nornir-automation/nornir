@@ -1270,8 +1270,9 @@ class Nornir:
     ) -> None:
         """Close connections on selected hosts through the asynchronous runner.
 
-        Failures follow normal task bookkeeping. Retry failed hosts with
-        ``on_failed=True`` or close them directly through their Host objects.
+        Failures follow normal task bookkeeping. A connection whose close fails is
+        still removed from its host. Hosts marked as failed are skipped unless
+        ``on_failed`` is ``True``.
 
         Arguments:
             on_good: Whether to close connections on hosts not marked as failed.
