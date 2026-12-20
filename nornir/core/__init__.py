@@ -927,7 +927,9 @@ class Nornir:
             raise OperationConnectionNotSetError(contract.name)
         per_host = _is_per_host(params, contract.input_model)
         if not per_host:
-            params = _build_input(contract.name, contract.input_model, params)
+            params = _build_input(
+                contract.name, contract.input_model, params, accepts_callable=True
+            )
         return _OperationTask(
             contract,
             connection,

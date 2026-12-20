@@ -359,6 +359,19 @@ def test_an_output_error_records_the_platform_and_the_connection() -> None:
     assert (error.host_name, error.platform, error.connection) == ("r1", "ios", "napalm")
 
 
+def test_an_output_error_records_the_task_with_its_module() -> None:
+    GetConfig.register(platform="ios", connection="napalm", task=wrong_output)
+    nr = make_nornir(SerialRunner(), {"r1": "ios"})
+
+    result = nr.run_operation(GetConfig, connection="napalm", raise_on_error=False).result()
+
+    error = result["r1"][0].exception
+    assert isinstance(error, OperationOutputError)
+    assert error.task_name == f"{__name__}.wrong_output"
+    assert str(error).startswith("task 'wrong_output' for operation 'get_config'")
+    assert all(clone.task_name == error.task_name for clone in roundtrips(error))
+
+
 def test_the_error_of_a_step_records_the_task_of_the_step() -> None:
     GetConfig.register(platform="ios", connection="napalm", task=unsupported)
 
@@ -623,6 +636,30 @@ def test_an_invalid_input_raises_in_the_calling_task() -> None:
     assert caught[0].host_name == "r1"
     assert "did you mean 'sanitized'" in str(caught[0])
     assert len(result["r1"]) == 1
+
+
+def test_an_input_of_the_wrong_type_is_described_for_the_entry_point_that_received_it() -> None:
+    register_get_config()
+    caught: list[OperationInputError] = []
+    wrong: Any = 5  # typed Any: the wrong type is the point of the test
+
+    def plain(task: Task) -> None:
+        try:
+            task.run_operation(GetConfig, wrong, connection="napalm")
+        except OperationInputError as error:
+            caught.append(error)
+
+    nr = make_nornir(SerialRunner(), {"r1": "ios"})
+    nr.run(task=plain)
+    with pytest.raises(OperationInputError) as excinfo:
+        nr.run_operation(GetConfig, wrong, connection="napalm")
+
+    # A task gives the input of its own host, so it cannot give a callable.
+    assert "expected GetConfigInput or a mapping of its fields, got 'int'" in str(caught[0])
+    assert (
+        "expected GetConfigInput, a mapping of its fields, or a callable that receives the "
+        "host, got 'int'"
+    ) in str(excinfo.value)
 
 
 def test_an_unknown_operation_name_raises_in_the_calling_task() -> None:

@@ -766,7 +766,14 @@ def _describe_input_error(model: type[Any], error: Exception) -> str:
     return reason
 
 
-def _build_input(operation: str, model: type[Any], value: Any, host_name: str | None = None) -> Any:
+def _build_input(
+    operation: str,
+    model: type[Any],
+    value: Any,
+    host_name: str | None = None,
+    *,
+    accepts_callable: bool = False,
+) -> Any:
     """Build the input of an Operation from what the caller passed.
 
     ``None`` builds the model with no argument, an instance of the model is used as it
@@ -785,10 +792,7 @@ def _build_input(operation: str, model: type[Any], value: Any, host_name: str | 
     validate = getattr(model, "model_validate", None)
     if value is not None and not callable(validate) and not isinstance(value, Mapping):
         raise OperationInputError(
-            operation,
-            f"expected {model.__name__}, a mapping of its fields, or a callable that "
-            f"receives the host, got {type(value).__name__!r}",
-            host_name,
+            operation, f"expected {expected}, got {type(value).__name__!r}", host_name
         )
     try:
         if value is None:
@@ -812,6 +816,14 @@ def _resolve_contract(operation: type[Operation[Any, Any]] | str) -> type[Operat
     """Return the Operation class for a class or a name, after the registry is checked.
 
     Returns:
+    Arguments:
+        operation: Name of the Operation
+        model: The input model
+        value: What the caller passed
+        host_name: Name of the host the input is built for, if it is built for one host
+        accepts_callable: Whether the caller could have passed a callable that receives
+            the host instead; the error for a value of the wrong type then says so
+
         The Operation class.
 
     Raises:
@@ -823,6 +835,11 @@ def _resolve_contract(operation: type[Operation[Any, Any]] | str) -> type[Operat
         return OperationRegistry.contract(operation)
     OperationRegistry._check(operation.name)
     return operation
+        expected = (
+            f"{model.__name__}, a mapping of its fields, or a callable that receives the host"
+            if accepts_callable
+            else f"{model.__name__} or a mapping of its fields"
+        )
 
 
 def _operation_subtask(
@@ -1099,3 +1116,6 @@ class _OperationTask(Task):
             failed=True,
             exception=output_error,
         )
+        # The message names the task as the user wrote it; the attribute identifies it.
+        if self._selected_task_name is not None:
+            output_error.task_name = self._selected_task_name
