@@ -424,6 +424,9 @@ async def AInitNornir(
     same result. Only the inventory is loaded differently: see :func:`aload_inventory`.
     Use it as ``nr = await AInitNornir(...)``.
 
+    Reading the configuration file, configuring logging, importing the installed
+    plugins and constructing the runner still run on the event loop's thread.
+
     Arguments:
         config_file(str): Path to the configuration file (optional)
         dry_run(bool): Whether to simulate changes or not

@@ -981,8 +981,10 @@ class Nornir:
     ) -> RunStream[Any]:
         """Run an Operation over the hosts and iterate over its events as they happen.
 
-        Each host runs the task registered for the Operation, the host's platform and the
-        connection, and its result holds an instance of the Operation's output model. A
+        Each host runs the task registered for the Operation, the platform and the
+        connection, and its result holds an instance of the Operation's output model. The
+        platform is the one the inventory sets for the connection, or the host's platform
+        when the connection sets none. A
         host for which no task is registered, or whose task returns another type, fails
         on its own; the other hosts continue. The stream behaves as the one of
         :meth:`stream`, so it works on ``SerialRunner`` too.

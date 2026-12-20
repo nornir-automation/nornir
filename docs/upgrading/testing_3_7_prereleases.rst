@@ -76,7 +76,9 @@ Four behaviours changed. Check if your code depends on one of them:
   ``async def`` task. Before, the task did not run, but the host was reported as
   successful.
 * A task that contains ``yield`` now runs. Before, the task did not run, but the host was
-  reported as successful.
+  reported as successful. The same applies to a task that returns a generator made by
+  another function: Nornir runs the generator as a progress task. To return a generator
+  as data, wrap it in a ``Result``.
 * ``InitNornir`` now raises ``TransformFunctionNotSyncError`` for a transform function
   defined with ``async def``. Before, the transform function did not run.
 * ``Host.close_connections`` now tries to close every connection, then raises the first
@@ -164,7 +166,8 @@ Run one action across vendors with Operations
 * An implementation is a normal task for one platform and one connection. It receives
   the input as ``params`` and returns the output model.
 * ``nr.run_operation()`` runs, on each host, the task registered for the platform of the
-  host. ``results()`` gives the final result of each host.
+  connection: the ``platform`` that the inventory sets for the connection, or the
+  platform of the host when the connection sets none. ``results()`` gives the final result of each host.
 * ``nr.submit_operation()``, ``nr.arun_operation()`` and ``nr.asubmit_operation()``
   follow the rules of ``submit``, ``astream`` and ``asubmit``.
 * ``GetVersion.register(platform=..., connection=..., task=...)`` registers a task from
@@ -291,7 +294,8 @@ What each runner supports:
      - ``asubmit``
      - at the call that the task is awaiting
 
-A checkpoint is a call to ``task.checkpoint()``, a ``yield``, or the start of a subtask.
+A checkpoint is a call to ``task.checkpoint()``, a ``yield``, the start of a subtask, or
+the return of a subtask.
 
 This example uses synchronous tasks. The second part uses ``submit``, so it needs
 ``ThreadedRunner``:

@@ -3,6 +3,40 @@
 :meth:`nornir.core.Nornir.submit` and :meth:`nornir.core.Nornir.stream` (and their
 asynchronous counterparts) return the objects defined here. Runners that implement
 :class:`nornir.core.plugins.runners.StreamingRunner` receive a :class:`RunContext`.
+
+.. rubric:: Design notes
+
+- One :class:`RunContext` holds the rules that every runner shares: it records each
+  host exactly once, fires the processor events of hosts that never ran, applies the
+  deadlines and delivers the events. A runner only decides when each host starts.
+  Implementing a handle in each runner was rejected, because the recording rules would
+  exist in three copies.
+- ``StreamingRunner.execute`` is a generator. ``SerialRunner`` runs tasks on the
+  caller's thread and must still deliver events to a ``stream`` loop on that thread,
+  and a generator is the way to alternate between the runner and the loop body without
+  a second thread. A blocking ``execute`` with callbacks was rejected: the loop body
+  would run only after the whole run.
+- :class:`~nornir.core.exceptions.TaskInterruptedError` subclasses
+  :class:`BaseException`, as :class:`asyncio.CancelledError` does, so that
+  ``except Exception`` in a task does not stop an interruption. A flag that the task
+  reads without an exception was rejected: a task that does not read it keeps running.
+  For the same reason an interrupted subtask raises the interruption in its parent and
+  does not wrap it in ``NornirSubTaskError``.
+- The per-host deadline is counted from the moment the host starts, not from the start
+  of the run. Otherwise a host that waits for a worker would time out before it starts,
+  and the right value would depend on ``num_workers``.
+- Deadlines are set on the runner or in :class:`RunOptions`, never as arguments of
+  ``run()``, so their names cannot collide with the arguments of a task.
+- ``astream`` returns an object, not an async generator. The event loop closes an
+  abandoned async generator at a later, unspecified time, so leaving the loop early
+  would not cancel the run at once. A mandatory ``with`` block was rejected in favour
+  of a plain loop. Cancellation on leaving a plain loop relies on the reference counting
+  of CPython; ``with``, ``async with`` and ``cancel()`` do not.
+- A ``KeyboardInterrupt`` in the caller of ``run()`` does not cancel the run: the
+  behaviour of the synchronous ``run()`` is unchanged.
+- The interruption errors and ``RunnerCapabilityError`` hold plain fields and define
+  ``__reduce__``, so that they can be pickled, for example by a runner that uses
+  another process.
 """
 
 from __future__ import annotations
@@ -697,6 +731,9 @@ class RunHandle(Generic[T]):
         Events are :class:`~nornir.core.task.PartialResult` objects and the final
         :class:`~nornir.core.task.Result` of each host. Events produced before the call
         are not replayed: use :meth:`results` and :meth:`progress` for those.
+
+        Each call has its own queue, with no size limit: events accumulate for as long
+        as the iterator is kept without being read.
 
         Returns:
             An iterator over the events.
