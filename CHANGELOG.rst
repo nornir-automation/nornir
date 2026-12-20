@@ -4,7 +4,7 @@ Changelog
 Unreleased
 ----------
 
-- Fixed, relative to 3.7.0b1:
+- Fixed, relative to 3.7.0b1 (#1142):
 
   - ``OperationOutputError.task_name`` holds the module and the qualified name of the
     task, as on every other ``OperationError``. It held the name of the task without
