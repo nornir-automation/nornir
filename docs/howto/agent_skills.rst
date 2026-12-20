@@ -16,8 +16,8 @@ The package includes these skills:
    follow, cancel or time-limit a run.
 
 ``nornir-choosing-connection-plugins``
-   Choose between ``nornir_netmiko``, ``nornir_napalm``, ``nornir_scrapli`` and
-   ``nornir_netconf``, and open and close connections in sync or async code.
+   Choose between ``nornir_netmiko``, ``nornir_napalm`` and ``nornir_scrapli``, and open
+   and close connections in sync or async code.
 
 The skills follow the `Agent Skills <https://agentskills.io>`_ format. They are in the
 ``.agents/skills/`` directory of the installed ``nornir`` package.

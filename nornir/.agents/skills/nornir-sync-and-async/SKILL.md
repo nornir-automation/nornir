@@ -5,7 +5,7 @@ description: Use when choosing how Nornir 3.7+ runs tasks, selecting ThreadedRun
 
 # Synchronous and asynchronous execution in Nornir
 
-Targets Nornir 3.7.0b1. The new APIs can still change before 3.7.0.
+Targets Nornir 3.7.0.
 
 ## Choose a runner
 
@@ -120,8 +120,8 @@ Rules for tasks that call blocking libraries:
 
 ## Sources
 
-- [How to run native asyncio tasks](https://nornir.readthedocs.io/en/develop/howto/asyncio_runner.html)
-- [How to load the inventory from an async application](https://nornir.readthedocs.io/en/develop/howto/async_inventory.html)
-- [How to follow, stop and time-limit long-running tasks](https://nornir.readthedocs.io/en/develop/howto/long_running_tasks.html)
-- [Execution model](https://nornir.readthedocs.io/en/develop/plugins/execution_model.html)
-- [Testing the 3.7 pre-releases](https://nornir.readthedocs.io/en/develop/upgrading/testing_3_7_prereleases.html)
+- [How to run native asyncio tasks](https://nornir.readthedocs.io/en/stable/howto/asyncio_runner.html)
+- [How to load the inventory from an async application](https://nornir.readthedocs.io/en/stable/howto/async_inventory.html)
+- [How to follow, stop and time-limit long-running tasks](https://nornir.readthedocs.io/en/stable/howto/long_running_tasks.html)
+- [Execution model](https://nornir.readthedocs.io/en/stable/plugins/execution_model.html)
+- [Testing the 3.7 pre-releases](https://nornir.readthedocs.io/en/stable/upgrading/testing_3_7_prereleases.html)

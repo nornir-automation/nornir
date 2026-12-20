@@ -5,7 +5,7 @@ description: Use when writing or reviewing Nornir 3.7+ task functions, including
 
 # Writing Nornir tasks
 
-Targets Nornir 3.7.0b1. The new APIs can still change before 3.7.0.
+Targets Nornir 3.7.0.
 
 ## Give every task a return annotation
 
@@ -78,7 +78,7 @@ TODO: error handling inside tasks (raise or return a failed `Result`), `severity
 
 ## Sources
 
-- [Processing results tutorial, "Typing the results"](https://nornir.readthedocs.io/en/develop/tutorial/task_results.html#Typing-the-results)
-- [Testing the 3.7 pre-releases](https://nornir.readthedocs.io/en/develop/upgrading/testing_3_7_prereleases.html)
-- [Nornir 3.7.0b1 release notes](https://github.com/nornir-automation/nornir/releases/tag/v3.7.0b1)
+- [Processing results tutorial, "Typing the results"](https://nornir.readthedocs.io/en/stable/tutorial/task_results.html#Typing-the-results)
+- [Testing the 3.7 pre-releases](https://nornir.readthedocs.io/en/stable/upgrading/testing_3_7_prereleases.html)
+- [Nornir 3.7.0 release notes](https://github.com/nornir-automation/nornir/releases/tag/v3.7.0)
 - [Typed results pull request #1129](https://github.com/nornir-automation/nornir/pull/1129)
