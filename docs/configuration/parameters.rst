@@ -48,13 +48,14 @@ __________
    :widths: 15 85
 
    * - **Description**
-     - Registered runner plugin to use. ``Threaded`` runs synchronous tasks in a thread
-       pool and remains the default. Select ``asyncio`` explicitly to run native
-       coroutine tasks with ``await nr.arun(...)``.
+     - Registered runner plugin to use. ``threaded`` runs synchronous tasks in a thread
+       pool and remains the default. ``serial`` runs them one host at a time on the
+       caller's thread. Select ``asyncio`` explicitly to run native coroutine tasks with
+       ``await nr.arun(...)``. The name is case-sensitive.
    * - **Type**
      - ``string``
    * - **Default**
-     - ``Threaded``
+     - ``threaded``
    * - **Required**
      - ``False``
    * - **Environment Variable**
@@ -67,10 +68,13 @@ ___________
    :widths: 15 85
 
    * - **Description**
-     - Keyword arguments passed to the runner plugin. ``Threaded`` and ``asyncio`` accept
+     - Keyword arguments passed to the runner plugin. ``threaded`` and ``asyncio`` accept
        ``num_workers``, the maximum number of hosts in flight; both default to ``20``.
-       For ``asyncio``, ``num_workers`` must be a positive integer. ``Serial`` has no
-       options.
+       For ``asyncio``, ``num_workers`` must be a positive integer: another type raises
+       ``TypeError`` and zero or a negative number raises ``ValueError`` when Nornir is
+       initialized. ``threaded``, ``serial`` and ``asyncio`` accept ``per_host_timeout``
+       and ``timeout``, the number of seconds that each host and the whole run may take;
+       both default to no limit. See :doc:`../plugins/execution_model`.
    * - **Type**
      - ``object``
    * - **Default**
@@ -89,7 +93,7 @@ For example, select the asyncio runner and allow up to 100 concurrent hosts::
 
 The asyncio runner uses the caller's event loop and requires ``async def`` tasks invoked
 through ``await nr.arun(...)``. Omitting the runner configuration continues to select
-``Threaded``. See :doc:`../plugins/execution_model` and the executed
+``threaded``. See :doc:`../plugins/execution_model` and the executed
 :doc:`../howto/asyncio_runner` notebook.
 
 inventory

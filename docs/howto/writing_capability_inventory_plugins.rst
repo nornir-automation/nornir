@@ -17,6 +17,17 @@ thread can use, such as :func:`signal.signal`, fails with ``AInitNornir``. Move
 that call out of the plugin, or add an asynchronous ``aload``, which
 ``AInitNornir`` awaits on the event loop's thread.
 
+``AInitNornir`` moves only the loading of the inventory off the event loop. These
+steps still run on the event loop's thread, as they do in ``InitNornir``:
+
+* reading the configuration file and configuring logging;
+* importing the installed connection plugins, and the plugins in the
+  ``nornir.plugins.inventory`` and ``nornir.plugins.transform_function``
+  entry-point groups;
+* constructing a capability-aware inventory plugin and calling its
+  ``get_capabilities()``; and
+* constructing the runner.
+
 Choose a protocol facet
 -----------------------
 
@@ -51,6 +62,11 @@ is ``Literal["sync", "asyncio"]``. These are the only valid declarations:
    frozenset({"sync"})
    frozenset({"asyncio"})
    frozenset({"sync", "asyncio"})
+
+``get_capabilities`` is a method of the instance, and Nornir calls it after it
+constructs the plugin. The declaration can therefore depend on
+``inventory.options``, for example for a plugin that loads asynchronously only
+when the user configures an asynchronous client.
 
 Nornir constructs the plugin, then validates the declaration before calling any
 loading method. A synchronous ``load`` must be a regular callable and ``aload``
@@ -110,6 +126,14 @@ but the thread runs until ``load`` returns and its result is discarded. A
 ``load`` that waits forever on a network call can delay the application's
 shutdown, so set timeouts on every network call it makes.
 
+The worker thread receives a copy of the caller's :mod:`contextvars` context, so a
+``load`` reads the context variables that the application set before it called
+``AInitNornir``. State stored with :class:`threading.local` in the event loop's
+thread is not visible in the worker thread. ``load`` and a synchronous transform
+function run one after the other in the same worker thread, never concurrently.
+The worker thread has no running event loop, so a ``load`` that calls
+:func:`asyncio.run` itself keeps working.
+
 Register the plugin once
 ------------------------
 
@@ -158,8 +182,12 @@ points raise :class:`~nornir.core.exceptions.InventoryPluginAmbiguousError`.
 
 The legacy inventory, transform function, runner and connection registries
 currently share one set of names. A capability-aware inventory plugin whose name
-is already used by one of them, for example ``threaded`` (the threaded runner),
-is also reported as ambiguous. Choose names that are specific to your plugin.
+is already used by one of them is also reported as ambiguous. Nornir registers
+the installed connection plugins before it loads the inventory, so the name of a
+connection plugin is always reported. It registers the runners after it loads the
+inventory, so a runner name such as ``threaded`` is reported only from the second
+``InitNornir`` or ``AInitNornir`` call in a process. Choose names that are
+specific to your plugin.
 
 Write async transform functions
 -------------------------------
@@ -193,7 +221,10 @@ thread. ``InitNornir`` raises
 :class:`~nornir.core.exceptions.TransformFunctionNotSyncError` for a transform
 function defined with ``async def`` before the inventory is loaded. When the
 inventory plugin registers the transform function while it loads, Nornir looks
-the name up after loading, and the error is raised then.
+the name up after loading, and the error is raised then. For the same reason, a
+transform function name that is not registered anywhere, for example a misspelt
+name, raises :class:`~nornir.core.exceptions.PluginNotRegistered` only after the
+inventory plugin has loaded.
 
 Nornir decides how to call a transform function from how it is defined, not from
 the registry it was found in. A function defined with ``async def`` and an object
@@ -201,3 +232,32 @@ whose class defines ``async def __call__`` are both treated as asynchronous. As 
 inventory plugins, registering one name in both transform function registries for
 two different functions raises
 :class:`~nornir.core.exceptions.TransformFunctionAmbiguousError`.
+
+Know the order of the errors
+----------------------------
+
+``InitNornir`` and ``AInitNornir`` check the configuration in this order, and raise
+the first error that applies:
+
+1. The inventory plugin name is registered in both inventory registries for two
+   different classes
+   (:class:`~nornir.core.exceptions.InventoryPluginAmbiguousError`), or in neither
+   (:class:`~nornir.core.exceptions.PluginNotRegistered`).
+2. The transform function name is registered in both transform function registries
+   for two different functions
+   (:class:`~nornir.core.exceptions.TransformFunctionAmbiguousError`).
+3. ``InitNornir`` only: the transform function is defined with ``async def``
+   (:class:`~nornir.core.exceptions.TransformFunctionNotSyncError`).
+4. The capability declaration of the inventory plugin is invalid
+   (:class:`~nornir.core.exceptions.InventoryPluginContractError`).
+5. ``InitNornir`` only: the inventory plugin only declares ``asyncio``
+   (:class:`~nornir.core.exceptions.InventoryPluginNotSyncError`).
+
+Checks 1 to 3 run before the plugin is constructed. A transform function that the
+plugin registers while it loads is checked after loading, as described above.
+
+``AInitNornir`` accepts every valid plugin and transform function, so it raises
+no error of the "not asynchronous" kind. ``InventoryPluginNotSyncError`` and
+``TransformFunctionNotSyncError`` derive from
+:class:`~nornir.core.exceptions.SyncAsyncMismatchError`. The ambiguity and contract
+errors derive directly from :class:`Exception`.

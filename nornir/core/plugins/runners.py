@@ -39,8 +39,9 @@ class AsyncRunnerPlugin(Protocol):
 CancellationDepth = Literal["checkpoint", "immediate"]
 """Where a runner delivers cancellation and deadlines.
 
-``checkpoint``: at the task's next checkpoint (``task.checkpoint()``, a ``yield``, or the
-start of a subtask). ``immediate``: at the call the task is currently awaiting.
+``checkpoint``: at the task's next checkpoint (``task.checkpoint()``, a ``yield``, the
+start of a subtask, or the return of a subtask). ``immediate``: at the call the task is
+currently awaiting.
 """
 
 

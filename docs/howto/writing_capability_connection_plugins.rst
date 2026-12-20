@@ -124,8 +124,20 @@ it. Once closed, the name can be opened in the other mode.
 Concurrent ``aget_connection`` calls for a name that is still opening, for
 example from subtasks started with ``asyncio.gather``, wait for that open and
 share the connection it establishes; if the open fails, every waiter receives
-the failure. An explicit ``aopen_connection`` or a synchronous ``get_connection``
-for a name that is opening raises ``ConnectionAlreadyOpen`` instead.
+the failure. If the open is cancelled, the waiters are released and the next one
+opens the connection itself. Cancelling a waiter does not cancel the open. An
+explicit ``aopen_connection`` or a synchronous ``get_connection`` for a name that
+is opening raises ``ConnectionAlreadyOpen`` instead.
+
+Connections are bound to one mode because the synchronous and asyncio transports
+of the common client libraries are different objects, so one open connection
+cannot serve both modes. Because Nornir records the mode, a plugin does not have
+to track it.
+
+Code that replaces an entry of ``Host.connections`` directly gets the legacy
+behaviour for that name: Nornir treats the new object as a synchronous
+connection. A name that is present in both ``Host.connections`` and the private
+storage raises :class:`~nornir.core.exceptions.ConnectionPluginContractError`.
 
 Nornir records the mode and exposes it through
 :meth:`~nornir.core.inventory.Host.connection_mode`, so a plugin keeps no mode
