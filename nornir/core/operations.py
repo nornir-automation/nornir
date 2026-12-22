@@ -5,7 +5,8 @@ model and an output model. Implementations are plain tasks, registered for one
 ``(operation, platform, connection, kind)`` key with :meth:`OperationRegistry.register` or
 through the ``nornir.plugins.operation_tasks`` entry-point group. Run an Operation with
 :meth:`nornir.core.Nornir.run_operation`; each host runs the task registered for the
-platform of the connection and returns a result typed with the output model.
+platform of the connection and the kind of the run, and returns a result typed with the
+output model.
 
 .. rubric:: Design notes
 
@@ -18,17 +19,17 @@ platform of the connection and returns a result typed with the output model.
 - The task is selected when the host starts, not before the run. A host whose
   selection fails is then recorded as any failed host, and needs no second recording
   path.
-- The kind of a task, synchronous or asynchronous, is known only once the task is
-  selected, so it is checked for each host. Raising before the run when one host has a
-  task of the wrong kind was rejected: the other hosts can still run.
+- The kind of the run, synchronous or asynchronous, selects the task of each host. A
+  host that has only a task of the other kind fails when it starts. Raising before the
+  run was rejected: the other hosts can still run.
 - One input given for the whole run is built once and shared by every host. It is not
   copied for each host, because a model is not required to support copying.
 - The output is checked with ``isinstance()``. Validating it again with
   ``model_validate`` was rejected: it would convert a value of the wrong type and hide a
   mistake in the task.
 - :class:`OperationRegistry` is its own class, not a
-  :class:`~nornir.core.plugins.register.PluginRegister`: the key is the triple
-  ``(operation, platform, connection)``, each registration records where it came from,
+  :class:`~nornir.core.plugins.register.PluginRegister`: the key is
+  ``(operation, platform, connection, kind)``, each registration records where it came from,
   and ``PluginRegister`` has no ``replace`` rule.
 - The entry points are loaded the first time the registry is read, not in
   ``InitNornir``. Loading imports every installed implementation module, so a package

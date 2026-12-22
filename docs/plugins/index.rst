@@ -145,7 +145,8 @@ Operations
 ----------
 
 An Operation is an action defined once, with a typed input and a typed output, and
-implemented by one task for each platform and connection. See the executed
+implemented, for each platform and connection, by a synchronous task, an asynchronous
+task, or one of each. See the executed
 :doc:`../howto/operations` notebook for usage. A package publishes Operations and their
 tasks through two entry-point groups:
 
@@ -153,8 +154,11 @@ tasks through two entry-point groups:
   name of the Operation, and the value is the class. The ``name`` attribute of the class
   must be equal to the entry-point name.
 * ``nornir.plugins.operation_tasks`` publishes tasks. The entry-point name is
-  ``<operation>.<platform>.<connection>``: exactly three parts, none of them empty. The
-  name of an Operation, a platform or a connection therefore cannot contain a dot.
+  ``<operation>.<platform>.<connection>`` or
+  ``<operation>.<platform>.<connection>.<kind>``, where the kind is ``sync`` or
+  ``async``. No part can be empty, so the name of an Operation, a platform or a
+  connection cannot contain a dot. Without a kind, Nornir infers it from the task. With a
+  kind, the task must be of that kind.
 
 For instance::
 
@@ -163,13 +167,16 @@ For instance::
 
     [project.entry-points."nornir.plugins.operation_tasks"]
     "get_config.ios.napalm" = "my_package.operations:ios_get_config"
+    "get_config.eos.napalm.sync" = "my_package.operations:eos_get_config"
+    "get_config.eos.napalm.async" = "my_package.operations:aeos_get_config"
 
 Nornir loads both groups the first time an Operation is run or listed. An entry point
-cannot replace a task that is already registered for the same Operation, platform and
-connection: the conflict is reported as ``OperationAlreadyRegisteredError`` on the
-hosts that select that task. An entry point that breaks one of the naming rules is
+cannot replace a task that is already registered for the same Operation, platform,
+connection and kind: the conflict is reported as ``OperationAlreadyRegisteredError`` on
+the hosts that select a task of that kind. An entry point that breaks one of the naming rules is
 reported as ``OperationEntryPointError`` when the Operation it names is run. To replace
-a registration, call ``OperationRegistry.register(..., replace=True)``.
+a registration, call ``OperationRegistry.register(..., replace=True)``. It replaces only
+the task of the same kind.
 
 Processors
 ----------

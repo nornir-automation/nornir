@@ -271,10 +271,10 @@ Operations
 rules of ``stream``, ``submit``, ``astream`` and ``asubmit`` above. See the executed
 :doc:`../howto/operations` notebook for examples. Two rules are specific to Operations:
 
-* Nornir selects the task of each host when the host starts, and checks then that the
-  task matches the entry point: a synchronous task for ``run_operation`` and
-  ``submit_operation``, an ``async def`` task for ``arun_operation`` and
-  ``asubmit_operation``. A mismatch fails only that host, with
+* Nornir selects the task of each host when the host starts, by the kind of the entry
+  point: the synchronous task for ``run_operation`` and ``submit_operation``, the
+  ``async def`` task for ``arun_operation`` and ``asubmit_operation``. When only a task
+  of the other kind is registered, that host alone fails, with
   ``AsyncTaskOnSyncRunError`` or ``SyncTaskOnAsyncRunError``. Nornir does not adapt a
   task to the runner.
 * The task is selected before ``task_instance_started`` fires. In every processor hook
