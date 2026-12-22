@@ -105,7 +105,10 @@ passed a deadline carries ``TaskCancelledError`` or ``TaskTimeoutError``, which 
 that never started, and those hosts are added to ``failed_hosts`` like any failed host.
 
 An interruption that reaches a subtask is recorded in the results of the subtask, and
-``subtask_instance_completed`` fires for it. The error is then raised in the parent task
+``subtask_instance_completed`` fires for it unless the run has already recorded the host.
+On ``ThreadedRunner`` and ``AsyncioRunner``, a deadline records the host before the
+interruption reaches the subtask, so a processor can receive ``subtask_instance_started``
+with no matching ``subtask_instance_completed``. The error is then raised in the parent task
 as ``TaskCancelledError`` or ``TaskTimeoutError``, not wrapped in ``NornirSubTaskError``.
 A parent task that catches the error continues, and the host is still recorded as
 interrupted.
@@ -275,6 +278,8 @@ rules of ``stream``, ``submit``, ``astream`` and ``asubmit`` above. See the exec
   ``AsyncTaskOnSyncRunError`` or ``SyncTaskOnAsyncRunError``. Nornir does not adapt a
   task to the runner.
 * The task is selected before ``task_instance_started`` fires. In every processor hook
-  of the host, ``task.task`` is the selected task, ``task.name`` is the name of the
-  Operation unless the call gave another name, and ``task.params`` is
-  ``{"params": input}``, where ``input`` is the input of the host.
+  of the host, ``task.name`` is the name of the Operation unless the call gave another
+  name. For a host whose task was selected, ``task.task`` is the selected task and
+  ``task.params`` is ``{"params": input}``, where ``input`` is the input of the host. A
+  host that never starts, or whose selection fails, has no selected task: its hooks
+  receive a placeholder as ``task.task`` and an empty ``task.params``.

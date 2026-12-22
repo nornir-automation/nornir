@@ -130,7 +130,9 @@ The worker thread receives a copy of the caller's :mod:`contextvars` context, so
 ``load`` reads the context variables that the application set before it called
 ``AInitNornir``. State stored with :class:`threading.local` in the event loop's
 thread is not visible in the worker thread. ``load`` and a synchronous transform
-function run one after the other in the same worker thread, never concurrently.
+function run one after the other, never concurrently. They run in the same worker
+thread only when the transform function is registered before loading: a transform
+function that the plugin registers during ``load`` runs in a second worker thread.
 The worker thread has no running event loop, so a ``load`` that calls
 :func:`asyncio.run` itself keeps working.
 
