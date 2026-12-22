@@ -71,6 +71,22 @@ async def aeos_get_config(task: Task, params: GetConfigInput) -> GetConfigOutput
     return GetConfigOutput(config=f"eos {params.retrieve} {task.host.name}")
 
 
+class DualModeTasks:
+    """Provide distinguishable tasks and record the hosts that invoke them."""
+
+    def __init__(self) -> None:
+        self.sync_hosts: list[str] = []
+        self.async_hosts: list[str] = []
+
+    def sync(self, task: Task, params: GetConfigInput) -> GetConfigOutput:
+        self.sync_hosts.append(task.host.name)
+        return GetConfigOutput(config=f"sync {params.retrieve} {task.host.name}")
+
+    async def async_(self, task: Task, params: GetConfigInput) -> GetConfigOutput:
+        self.async_hosts.append(task.host.name)
+        return GetConfigOutput(config=f"async {params.retrieve} {task.host.name}")
+
+
 def backup_task(task: Task, params: BackupInput) -> BackupOutput:
     return BackupOutput(written=params.path)
 

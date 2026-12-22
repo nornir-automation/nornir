@@ -4,6 +4,13 @@ Changelog
 Unreleased
 ----------
 
+- Operations can register one synchronous and one asynchronous task for the same
+  platform and connection. Runs select the task by execution mode. Package entry
+  points can declare the mode with a ``.sync`` or ``.async`` suffix.
+  ``Registration.kind`` is now an ``OperationKind`` enum member. Registry lookup and
+  removal accept a ``kind`` filter. Lookup without a filter raises
+  ``OperationAmbiguousRegistrationError`` when both kinds are registered (#1089)
+
 - Fixed, relative to 3.7.0b1 (#1142):
 
   - ``OperationOutputError.task_name`` holds the module and the qualified name of the

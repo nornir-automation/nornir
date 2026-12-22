@@ -1,19 +1,25 @@
 from __future__ import annotations
 
 import asyncio
+from importlib import metadata
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
 from nornir.core.exceptions import (
+    OperationAlreadyRegisteredError,
+    OperationEntryPointError,
+    OperationError,
+    OperationNotRegisteredError,
     RunnerCapabilityError,
     RunnerNotAsyncError,
     SyncTaskOnAsyncRunError,
 )
-from nornir.core.operations import OperationRegistry
+from nornir.core.operations import OPERATION_TASKS_GROUP, OperationRegistry
 from nornir.core.task import PartialResult, Result
 from nornir.plugins.runners import AsyncioRunner, SerialRunner, ThreadedRunner
 from tests.core.operations_helpers import (
+    DualModeTasks,
     GetConfig,
     GetConfigInput,
     GetConfigOutput,
@@ -61,6 +67,44 @@ def test_arun_operation_yields_typed_results() -> None:
     run(scenario())
 
 
+@pytest.mark.parametrize(
+    ("kinds", "expected_error"),
+    [
+        (("sync", "async"), None),
+        (("async", "sync"), None),
+        (("sync",), SyncTaskOnAsyncRunError),
+        (("async",), None),
+        ((), OperationNotRegisteredError),
+    ],
+)
+def test_arun_operation_selects_by_mode(
+    kinds: tuple[str, ...], expected_error: type[Exception] | None
+) -> None:
+    tasks = DualModeTasks()
+    for kind in kinds:
+        GetConfig.register(
+            platform="eos",
+            connection="scrapli",
+            task=tasks.sync if kind == "sync" else tasks.async_,
+        )
+
+    async def scenario() -> None:
+        nr = make_nornir(AsyncioRunner(), {"r1": "eos"}, "scrapli")
+        result = await nr.arun_operation(GetConfig, GetConfigInput(retrieve="startup")).result()
+
+        assert tasks.sync_hosts == []
+        if expected_error is None:
+            assert not result.failed
+            assert result["r1"].result == GetConfigOutput(config="async startup r1")
+            assert tasks.async_hosts == ["r1"]
+        else:
+            assert result["r1"].failed
+            assert isinstance(result["r1"].exception, expected_error)
+            assert tasks.async_hosts == []
+
+    run(scenario())
+
+
 def test_asubmit_operation_returns_a_handle() -> None:
     register_async()
 
@@ -70,6 +114,26 @@ def test_asubmit_operation_returns_a_handle() -> None:
         configs = {res.host.name: res.result.config async for res in handle.results() if res.host}
         assert configs == {"r1": "ios running r1", "r2": "eos running r2"}
         assert not (await handle.result()).failed
+
+    run(scenario())
+
+
+def test_asubmit_operation_keeps_a_healthy_dual_registration_running() -> None:
+    tasks = DualModeTasks()
+    for platform in ("eos", "junos"):
+        GetConfig.register(platform=platform, connection="scrapli", task=tasks.sync)
+    GetConfig.register(platform="eos", connection="scrapli", task=tasks.async_)
+
+    async def scenario() -> None:
+        nr = make_nornir(AsyncioRunner(), {"r1": "eos", "r2": "junos"}, "scrapli")
+        handle = await nr.asubmit_operation(GetConfig)
+        results = {res.host.name: res async for res in handle.results() if res.host}
+        assert set(results) == {"r1", "r2"}
+        assert results["r1"].result == GetConfigOutput(config="async running r1")
+        assert isinstance(results["r2"].exception, SyncTaskOnAsyncRunError)
+        assert (await handle.result()).failed_hosts.keys() == {"r2"}
+        assert tasks.sync_hosts == []
+        assert tasks.async_hosts == ["r1"]
 
     run(scenario())
 
@@ -88,6 +152,33 @@ def test_async_stream_yields_partial_results() -> None:
         nr = make_nornir(AsyncioRunner(), {"r1": "ios"})
         events = [e async for e in nr.arun_operation(GetConfig, connection="napalm")]
         assert [type(e).__name__ for e in events] == ["PartialResult", "Result"]
+
+    run(scenario())
+
+
+def test_async_stream_selects_the_async_generator_from_a_pair() -> None:
+    tasks = DualModeTasks()
+
+    async def progress(
+        task: Task, params: GetConfigInput
+    ) -> AsyncGenerator[PartialResult | Result[GetConfigOutput], None]:
+        yield PartialResult(task.host, "fetching")
+        yield Result(task.host, result=await tasks.async_(task, params))
+
+    GetConfig.register(platform="eos", connection="scrapli", task=progress)
+    GetConfig.register(platform="eos", connection="scrapli", task=tasks.sync)
+
+    async def scenario() -> None:
+        nr = make_nornir(AsyncioRunner(), {"r1": "eos"}, "scrapli")
+        stream = nr.arun_operation(GetConfig)
+        events = [event async for event in stream]
+        assert len(events) == 2
+        assert isinstance(events[0], PartialResult)
+        assert isinstance(events[1], Result)
+        assert events[1].result == GetConfigOutput(config="async running r1")
+        assert not (await stream.result()).failed
+        assert tasks.sync_hosts == []
+        assert tasks.async_hosts == ["r1"]
 
     run(scenario())
 
@@ -135,6 +226,60 @@ def test_synchronous_task_on_an_asynchronous_run_fails_the_host() -> None:
             "Task 'junos_get_config' (selected for operation 'get_config' on host 'r3') is "
             "synchronous and cannot run asynchronously."
         )
+
+    run(scenario())
+
+
+@pytest.mark.parametrize(
+    ("sync_tasks", "async_tasks", "expected_error"),
+    [
+        (
+            ("eos_get_config", "junos_get_config"),
+            ("aios_get_config", "aeos_get_config"),
+            OperationAlreadyRegisteredError,
+        ),
+        (("aios_get_config",), ("junos_get_config",), OperationEntryPointError),
+        (("missing_task",), ("missing_task",), OperationEntryPointError),
+    ],
+    ids=["conflict", "mislabeled", "import-error"],
+)
+def test_arun_operation_isolates_discovery_failures_by_kind_and_host(
+    monkeypatch: pytest.MonkeyPatch,
+    sync_tasks: tuple[str, ...],
+    async_tasks: tuple[str, ...],
+    expected_error: type[OperationError],
+) -> None:
+    declarations = {
+        "get_config.eos.scrapli.async": ("aeos_get_config",),
+        "get_config.eos.scrapli.sync": sync_tasks,
+        "get_config.junos.scrapli.async": async_tasks,
+    }
+
+    def entry_points(*, group: str) -> metadata.EntryPoints:
+        return metadata.EntryPoints(
+            metadata.EntryPoint(name, f"tests.core.operations_helpers:{task}", group)
+            for name, tasks in declarations.items()
+            for task in tasks
+            if group == OPERATION_TASKS_GROUP
+        )
+
+    monkeypatch.setattr(metadata, "entry_points", entry_points)
+    monkeypatch.setattr(OperationRegistry, "_loaded", False)
+
+    async def scenario() -> None:
+        nr = make_nornir(AsyncioRunner(), {"r1": "eos", "r2": "junos"}, "scrapli")
+        result = await nr.arun_operation(GetConfig, GetConfigInput(retrieve="startup")).result()
+
+        assert result["r1"].result == GetConfigOutput(config="eos startup r1")
+        assert result.failed_hosts.keys() == {"r2"}
+        error = result["r2"].exception
+        assert isinstance(error, expected_error)
+        assert (error.host_name, error.platform, error.connection) == ("r2", "junos", "scrapli")
+        if async_tasks == ("missing_task",):
+            assert isinstance(error.__cause__, AttributeError)
+
+        with pytest.raises(expected_error):
+            OperationRegistry.get("get_config", "eos", "scrapli", kind="sync")
 
     run(scenario())
 

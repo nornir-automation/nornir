@@ -1,24 +1,29 @@
 from __future__ import annotations
 
 import importlib
+import importlib.metadata
 import sys
 import textwrap
 import threading
 import time
-from typing import TYPE_CHECKING, TypedDict, TypeVar
+from concurrent.futures import ThreadPoolExecutor
+from functools import partial
+from typing import TYPE_CHECKING, Any, TypedDict, TypeVar
 
 import pytest
 
 from nornir import InitNornir
 from nornir.core.exceptions import (
     OperationAlreadyRegisteredError,
+    OperationAmbiguousRegistrationError,
     OperationContractNotFoundError,
     OperationEntryPointError,
     OperationNotRegisteredError,
 )
-from nornir.core.operations import Operation, OperationRegistry, RegistrationSource
+from nornir.core.operations import Operation, OperationKind, OperationRegistry, RegistrationSource
 from nornir.plugins.runners import SerialRunner
 from tests.core.operations_helpers import (
+    DualModeTasks,
     GetConfig,
     GetConfigInput,
     GetConfigOutput,
@@ -30,9 +35,10 @@ from tests.core.operations_helpers import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import AsyncIterator, Callable, Iterator
     from pathlib import Path
 
+    from nornir.core.operations import Registration
     from nornir.core.task import Task
 
 pytestmark = pytest.mark.usefixtures("operation_registry")
@@ -43,6 +49,55 @@ OutT = TypeVar("OutT")
 
 def other_ios_get_config(task: Task, params: GetConfigInput) -> GetConfigOutput:
     return GetConfigOutput(config="other")
+
+
+class AsyncCallable:
+    async def __call__(self, task: Task, params: GetConfigInput) -> GetConfigOutput:
+        return await aios_get_config(task, params)
+
+
+async def async_generator(task: Task, params: GetConfigInput) -> AsyncIterator[GetConfigOutput]:
+    yield await aios_get_config(task, params)
+
+
+@pytest.mark.parametrize(
+    ("member", "value"), [(OperationKind.SYNC, "sync"), (OperationKind.ASYNC, "async")]
+)
+def test_operation_kind_has_its_string_value(member: OperationKind, value: str) -> None:
+    assert OperationKind(value) is member
+    assert member == value
+    assert str(member) == value
+    assert f"{member:>8}" == f"{value:>8}"
+
+
+@pytest.mark.parametrize(
+    ("task", "kind"),
+    [
+        (ios_get_config, OperationKind.SYNC),
+        (partial(ios_get_config), OperationKind.SYNC),
+        (aios_get_config, OperationKind.ASYNC),
+        (partial(aios_get_config), OperationKind.ASYNC),
+        (AsyncCallable(), OperationKind.ASYNC),
+        (async_generator, OperationKind.ASYNC),
+    ],
+)
+def test_registration_infers_callable_kind(task: Callable[..., Any], kind: OperationKind) -> None:
+    registration = OperationRegistry.register(
+        operation="get_config", platform="ios", connection="napalm", task=task
+    )
+    assert registration.kind is kind
+
+
+@pytest.mark.parametrize("kind", ["", "SYNC", "Async", "asyncio", " sync", "async "])
+def test_invalid_lookup_kind_is_rejected_before_discovery(
+    kind: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def unexpected_discovery() -> None:
+        pytest.fail("invalid filters must be rejected before discovery")
+
+    monkeypatch.setattr(OperationRegistry, "_load_entry_points", unexpected_discovery)
+    with pytest.raises(ValueError, match="OperationKind"):
+        OperationRegistry.get("get_config", "ios", "napalm", kind=kind)
 
 
 # --- Registration by call ---------------------------------------------------------------
@@ -77,6 +132,59 @@ def test_a_different_task_for_a_taken_key_raises_with_both_sources() -> None:
         "get_config.ios.napalm: tests.core.operations_helpers.ios_get_config already "
         "registered it. Pass replace=True to override."
     )
+
+
+@pytest.mark.parametrize("async_first", [False, True])
+def test_local_registrations_share_a_key_across_both_interfaces(async_first: bool) -> None:
+    tasks = DualModeTasks()
+    key = ("get_config", "eos", "uninstalled_connection")
+
+    def register_sync() -> Registration:
+        return GetConfig.register(platform=key[1], connection=key[2], task=tasks.sync)
+
+    def register_async() -> Registration:
+        return OperationRegistry.register(
+            operation=key[0], platform=key[1], connection=key[2], task=tasks.async_
+        )
+
+    with pytest.raises(OperationNotRegisteredError):
+        OperationRegistry.get(*key)
+    if async_first:
+        first = register_async()
+        missing_kind = OperationKind.SYNC
+    else:
+        first = register_sync()
+        missing_kind = OperationKind.ASYNC
+
+    assert OperationRegistry.get(*key, kind=None) is first
+    with pytest.raises(OperationNotRegisteredError):
+        OperationRegistry.get(*key, kind=missing_kind)
+    if async_first:
+        asynchronous, synchronous = first, register_sync()
+    else:
+        synchronous, asynchronous = first, register_async()
+
+    with pytest.raises(OperationAmbiguousRegistrationError) as info:
+        OperationRegistry.get(*key)
+    assert (info.value.operation, info.value.platform, info.value.connection) == key
+    assert 'kind="sync"' in str(info.value)
+    assert 'kind="async"' in str(info.value)
+    assert OperationRegistry.get(*key, kind="sync") is synchronous
+    assert OperationRegistry.get(*key, kind=OperationKind.ASYNC) is asynchronous
+    assert register_sync() is synchronous
+    assert register_async() is asynchronous
+    assert synchronous.source.qualname == "DualModeTasks.sync"
+    assert asynchronous.source.qualname == "DualModeTasks.async_"
+
+    for task, kind, expected in (
+        (other_ios_get_config, "sync", synchronous),
+        (AsyncCallable(), "async", asynchronous),
+    ):
+        with pytest.raises(OperationAlreadyRegisteredError, match=str(expected.source)):
+            OperationRegistry.register(
+                operation=key[0], platform=key[1], connection=key[2], task=task
+            )
+        assert OperationRegistry.get(*key, kind=kind) is expected
 
 
 def test_replace_true_replaces_and_the_run_uses_the_new_task() -> None:
@@ -359,13 +467,24 @@ def test_contract_entry_point_must_match_the_class_name(site: Path) -> None:
         OperationRegistry.operations()
 
 
-def test_malformed_implementation_name_raises_each_time(site: Path) -> None:
+@pytest.mark.parametrize(
+    "name",
+    [
+        "get_facts.ios",
+        "get_facts..napalm",
+        "get_facts.ios.napalm.",
+        "get_facts.ios.napalm.SYNC",
+        "get_facts.ios.napalm.asyncio",
+        "get_facts.ios.napalm.sync.extra",
+    ],
+)
+def test_malformed_implementation_name_raises_each_time(site: Path, name: str) -> None:
     make_distribution(
         site,
         "ops_tasks_d",
         "ops_tasks_d",
         "def ios_facts(task, params):\n    return None\n",
-        {"nornir.plugins.operation_tasks": {"get_facts.ios": "ops_tasks_d:ios_facts"}},
+        {"nornir.plugins.operation_tasks": {name: "ops_tasks_d:ios_facts"}},
     )
     start_loading()
 
@@ -373,14 +492,19 @@ def test_malformed_implementation_name_raises_each_time(site: Path) -> None:
         OperationRegistry.load()
 
     assert str(info.value) == (
-        "distribution 'ops_tasks_d' declares entry point 'get_facts.ios': in "
+        f"distribution 'ops_tasks_d' declares entry point {name!r}: in "
         "'nornir.plugins.operation_tasks', the name must be "
-        "'<operation>.<platform>.<connection>'."
+        "'<operation>.<platform>.<connection>' or "
+        "'<operation>.<platform>.<connection>.<kind>' (kind: 'sync' or 'async')."
     )
+    assert "ops_tasks_d" not in sys.modules
     with pytest.raises(OperationEntryPointError):
         OperationRegistry.load()
     with pytest.raises(OperationEntryPointError):
         OperationRegistry.contract("get_facts")
+    for kind in OperationKind:
+        with pytest.raises(OperationEntryPointError):
+            OperationRegistry.get("get_facts", "ios", "napalm", kind=kind)
 
 
 def test_two_distributions_declaring_one_key_raise_with_both(site: Path) -> None:
@@ -400,6 +524,395 @@ def test_two_distributions_declaring_one_key_raise_with_both(site: Path) -> None
     message = str(info.value)
     assert "distribution 'ops_tasks_e'" in message
     assert "distribution 'ops_tasks_f'" in message
+
+
+TASK_ALIASES = "from tests.core.operations_helpers import aios_get_config, ios_get_config\n"
+TASK_KEY = ("get_config", "ios", "napalm")
+TASK_ENTRY_POINT = ".".join(TASK_KEY)
+
+
+@pytest.mark.parametrize("layout", ["paired", "split", "legacy-sync", "legacy-async"])
+def test_discovery_lists_both_modes_and_their_sources(site: Path, layout: str) -> None:
+    sync_name = TASK_ENTRY_POINT if layout == "legacy-sync" else f"{TASK_ENTRY_POINT}.sync"
+    async_name = TASK_ENTRY_POINT if layout == "legacy-async" else f"{TASK_ENTRY_POINT}.async"
+    sync_dist = "ops_pair"
+    async_dist = sync_dist if layout == "paired" else "ops_async"
+    if layout == "paired":
+        make_distribution(
+            site,
+            sync_dist,
+            sync_dist,
+            TASK_ALIASES,
+            {
+                "nornir.plugins.operation_tasks": {
+                    sync_name: f"{sync_dist}:ios_get_config",
+                    async_name: f"{async_dist}:aios_get_config",
+                }
+            },
+        )
+    else:
+        for dist, name, attr in (
+            (sync_dist, sync_name, "ios_get_config"),
+            (async_dist, async_name, "aios_get_config"),
+        ):
+            make_distribution(
+                site,
+                dist,
+                dist,
+                TASK_ALIASES,
+                {"nornir.plugins.operation_tasks": {name: f"{dist}:{attr}"}},
+            )
+    start_loading()
+
+    sync = OperationRegistry.get(*TASK_KEY, kind=OperationKind.SYNC)
+    async_ = OperationRegistry.get(*TASK_KEY, kind=OperationKind.ASYNC)
+    assert sync.task is ios_get_config
+    assert async_.task is aios_get_config
+    info = next(info for info in OperationRegistry.operations() if info.name == GetConfig.name)
+    assert info.implementations == (async_, sync)
+    assert (sync.source.distribution, sync.source.entry_point) == (sync_dist, sync_name)
+    assert (async_.source.distribution, async_.source.entry_point) == (async_dist, async_name)
+
+
+@pytest.mark.parametrize(
+    ("legacy_attr", "local_task", "legacy_kind"),
+    [
+        ("ios_get_config", aios_get_config, OperationKind.SYNC),
+        ("aios_get_config", ios_get_config, OperationKind.ASYNC),
+    ],
+)
+def test_local_task_supplements_a_legacy_provider(
+    site: Path,
+    legacy_attr: str,
+    local_task: Callable[..., Any],
+    legacy_kind: OperationKind,
+) -> None:
+    make_distribution(
+        site,
+        "ops_legacy_pair",
+        "ops_legacy_pair",
+        TASK_ALIASES,
+        {"nornir.plugins.operation_tasks": {TASK_ENTRY_POINT: f"ops_legacy_pair:{legacy_attr}"}},
+    )
+    start_loading()
+    local = GetConfig.register(platform="ios", connection="napalm", task=local_task)
+
+    packaged = OperationRegistry.get(*TASK_KEY, kind=legacy_kind)
+    assert packaged.source.distribution == "ops_legacy_pair"
+    assert OperationRegistry.get(*TASK_KEY, kind=local.kind) is local
+
+
+def test_explicit_and_legacy_duplicates_conflict_only_for_the_inferred_kind(site: Path) -> None:
+    make_distribution(
+        site,
+        "ops_explicit_pair",
+        "ops_explicit_pair",
+        TASK_ALIASES,
+        {
+            "nornir.plugins.operation_tasks": {
+                f"{TASK_ENTRY_POINT}.sync": "ops_explicit_pair:ios_get_config",
+                f"{TASK_ENTRY_POINT}.async": "ops_explicit_pair:aios_get_config",
+            }
+        },
+    )
+    make_distribution(
+        site,
+        "ops_legacy_duplicate",
+        "ops_legacy_duplicate",
+        "async def duplicate(task, params):\n    return None\n",
+        {"nornir.plugins.operation_tasks": {TASK_ENTRY_POINT: "ops_legacy_duplicate:duplicate"}},
+    )
+    start_loading()
+
+    assert OperationRegistry.get(*TASK_KEY, kind="sync").task is ios_get_config
+    with pytest.raises(OperationAlreadyRegisteredError) as info:
+        OperationRegistry.get(*TASK_KEY, kind="async")
+    assert "ops_explicit_pair" in str(info.value)
+    assert "ops_legacy_duplicate" in str(info.value)
+    with pytest.raises(OperationAlreadyRegisteredError):
+        OperationRegistry.get(*TASK_KEY)
+    with pytest.raises(OperationAlreadyRegisteredError):
+        OperationRegistry.load()
+
+
+@pytest.mark.parametrize(
+    ("target", "cause"),
+    [
+        ("ops_explicit_broken:ios_get_config", None),
+        ("ops_explicit_broken:missing", AttributeError),
+        ("ops_explicit_missing:task", ModuleNotFoundError),
+    ],
+)
+def test_explicit_failures_keep_their_declared_scope_and_cause(
+    site: Path, target: str, cause: type[Exception] | None
+) -> None:
+    make_distribution(
+        site,
+        "ops_explicit_broken",
+        "ops_explicit_broken",
+        TASK_ALIASES,
+        {
+            "nornir.plugins.operation_tasks": {
+                f"{TASK_ENTRY_POINT}.async": target,
+                f"{TASK_ENTRY_POINT}.sync": "ops_explicit_broken:ios_get_config",
+            }
+        },
+    )
+    start_loading()
+
+    assert OperationRegistry.get(*TASK_KEY, kind="sync").task is ios_get_config
+    with pytest.raises(OperationEntryPointError) as info:
+        OperationRegistry.get(*TASK_KEY, kind="async")
+    assert info.value.entry_point == f"{TASK_ENTRY_POINT}.async"
+    if cause is None:
+        assert info.value.__cause__ is None
+        assert "sync" in info.value.reason
+        assert "async" in info.value.reason
+    else:
+        assert isinstance(info.value.__cause__, cause)
+    with pytest.raises(OperationEntryPointError) as unqualified:
+        OperationRegistry.get(*TASK_KEY)
+    assert unqualified.value is not info.value
+    assert unqualified.value.__cause__ is info.value.__cause__
+    with pytest.raises(OperationEntryPointError):
+        OperationRegistry.operations()
+
+
+def test_unqualified_get_prefers_sync_failure_over_async_failure(site: Path) -> None:
+    make_distribution(
+        site,
+        "ops_both_broken",
+        "ops_both_broken",
+        TASK_ALIASES,
+        {
+            "nornir.plugins.operation_tasks": {
+                f"{TASK_ENTRY_POINT}.async": "ops_both_broken:missing_async",
+                f"{TASK_ENTRY_POINT}.sync": "ops_both_broken:missing_sync",
+            }
+        },
+    )
+    start_loading()
+
+    with pytest.raises(OperationEntryPointError) as info:
+        OperationRegistry.get(*TASK_KEY)
+    assert info.value.entry_point == f"{TASK_ENTRY_POINT}.sync"
+    with pytest.raises(OperationEntryPointError) as global_error:
+        OperationRegistry.load()
+    assert global_error.value.entry_point == f"{TASK_ENTRY_POINT}.async"
+
+
+@pytest.mark.parametrize("kind", [OperationKind.SYNC, OperationKind.ASYNC])
+def test_add_replace_and_remove_each_kind_independently(kind: OperationKind) -> None:
+    tasks = DualModeTasks()
+    selecting_sync = kind is OperationKind.SYNC
+    original = tasks.sync if selecting_sync else tasks.async_
+    replacement = ios_get_config if selecting_sync else aios_get_config
+    other = tasks.async_ if selecting_sync else tasks.sync
+    survivor = GetConfig.register(platform="ios", connection="napalm", task=other)
+
+    selected = GetConfig.register(platform="ios", connection="napalm", task=original)
+    assert selected.kind is kind
+    assert OperationRegistry.get(*TASK_KEY, kind=survivor.kind) is survivor
+
+    selected = GetConfig.register(
+        platform="ios", connection="napalm", task=replacement, replace=True
+    )
+    assert selected.task is replacement
+    assert OperationRegistry.get(*TASK_KEY, kind=survivor.kind) is survivor
+
+    for _ in range(2):
+        OperationRegistry.deregister(
+            operation=GetConfig.name, platform="ios", connection="napalm", kind=kind
+        )
+    with pytest.raises(OperationNotRegisteredError):
+        OperationRegistry.get(*TASK_KEY, kind=kind)
+    assert OperationRegistry.get(*TASK_KEY) is survivor
+
+
+@pytest.mark.parametrize("kind", ["", "SYNC", "Async", "asyncio", " sync", "async "])
+def test_invalid_removal_filter_leaves_both_tasks(kind: str) -> None:
+    sync = GetConfig.register(platform="ios", connection="napalm", task=ios_get_config)
+    async_ = GetConfig.register(platform="ios", connection="napalm", task=aios_get_config)
+
+    with pytest.raises(ValueError, match="OperationKind"):
+        OperationRegistry.deregister(
+            operation=GetConfig.name, platform="ios", connection="napalm", kind=kind
+        )
+    assert OperationRegistry.get(*TASK_KEY, kind="sync") is sync
+    assert OperationRegistry.get(*TASK_KEY, kind="async") is async_
+
+
+@pytest.mark.parametrize("kind", ["sync", "async", None])
+def test_removing_pending_explicit_declarations(site: Path, kind: str | None) -> None:
+    for mode, attr in (("sync", "ios_get_config"), ("async", "aios_get_config")):
+        dist = f"ops_pending_{mode}"
+        make_distribution(
+            site,
+            dist,
+            dist,
+            TASK_ALIASES,
+            {"nornir.plugins.operation_tasks": {f"{TASK_ENTRY_POINT}.{mode}": f"{dist}:{attr}"}},
+        )
+    start_loading()
+
+    OperationRegistry.deregister(
+        operation=GetConfig.name, platform="ios", connection="napalm", kind=kind
+    )
+    assert not OperationRegistry._loaded
+    OperationRegistry.load()
+
+    for mode, task in (("sync", ios_get_config), ("async", aios_get_config)):
+        if kind is None or mode == kind:
+            assert f"ops_pending_{mode}" not in sys.modules
+            with pytest.raises(OperationNotRegisteredError):
+                OperationRegistry.get(*TASK_KEY, kind=mode)
+            local = OperationRegistry.register(
+                operation=GetConfig.name, platform="ios", connection="napalm", task=task
+            )
+            assert OperationRegistry.get(*TASK_KEY, kind=mode) is local
+        else:
+            packaged = OperationRegistry.get(*TASK_KEY, kind=mode)
+            assert packaged.task is task
+            assert packaged.source.distribution == f"ops_pending_{mode}"
+
+
+@pytest.mark.parametrize("already_loaded", [False, True])
+def test_equal_override_protects_its_kind_and_clears_its_failure(
+    site: Path,
+    already_loaded: bool,
+) -> None:
+    make_distribution(
+        site,
+        "ops_both_fail",
+        "ops_both_fail",
+        TASK_ALIASES,
+        {
+            "nornir.plugins.operation_tasks": {
+                f"{TASK_ENTRY_POINT}.sync": "ops_both_fail:missing_sync",
+                f"{TASK_ENTRY_POINT}.async": "ops_both_fail:missing_async",
+            }
+        },
+    )
+    start_loading()
+    sync = GetConfig.register(platform="ios", connection="napalm", task=ios_get_config)
+    if already_loaded:
+        with pytest.raises(OperationEntryPointError, match="missing_sync"):
+            OperationRegistry.get(*TASK_KEY, kind="sync")
+
+    assert (
+        GetConfig.register(platform="ios", connection="napalm", task=ios_get_config, replace=True)
+        is sync
+    )
+    assert OperationRegistry.get(*TASK_KEY, kind="sync") is sync
+    with pytest.raises(OperationEntryPointError, match="missing_async"):
+        OperationRegistry.get(*TASK_KEY)
+    OperationRegistry.deregister(
+        operation=GetConfig.name, platform="ios", connection="napalm", kind="async"
+    )
+    OperationRegistry.load()
+    assert OperationRegistry.get(*TASK_KEY) is sync
+
+
+@pytest.mark.parametrize("protected", [0, 1, 2])
+@pytest.mark.parametrize("broken", [False, True])
+def test_legacy_protection_before_import(
+    site: Path, protected: int, broken: bool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dist = "ops_pending_legacy"
+    target = "missing_async" if broken else "aios_get_config"
+    make_distribution(
+        site,
+        dist,
+        dist,
+        TASK_ALIASES,
+        {"nornir.plugins.operation_tasks": {TASK_ENTRY_POINT: f"{dist}:{target}"}},
+    )
+    start_loading()
+    original_load = importlib.metadata.EntryPoint.load
+    attempts: list[str] = []
+
+    def trace_load(entry_point: importlib.metadata.EntryPoint) -> object:
+        attempts.append(entry_point.name)
+        return original_load(entry_point)
+
+    monkeypatch.setattr(importlib.metadata.EntryPoint, "load", trace_load)
+    if protected >= 1:
+        GetConfig.register(platform="ios", connection="napalm", task=ios_get_config, replace=True)
+    if protected == 2:
+        GetConfig.register(platform="ios", connection="napalm", task=aios_get_config, replace=True)
+
+    if protected == 0:
+        expected = OperationEntryPointError if broken else OperationNotRegisteredError
+        with pytest.raises(expected):
+            OperationRegistry.get(*TASK_KEY, kind="sync")
+    else:
+        assert OperationRegistry.get(*TASK_KEY, kind="sync").task is ios_get_config
+    if broken and protected < 2:
+        with pytest.raises(OperationEntryPointError, match="missing_async"):
+            OperationRegistry.get(*TASK_KEY, kind="async")
+    else:
+        async_ = OperationRegistry.get(*TASK_KEY, kind="async")
+        assert async_.task is aios_get_config
+        assert async_.source.kind == ("call" if protected == 2 else "entry_point")
+    assert attempts == ([] if protected == 2 else [TASK_ENTRY_POINT])
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+@pytest.mark.parametrize("broken", [False, True])
+@pytest.mark.parametrize("replace", [False, True])
+def test_override_during_import(
+    site: Path, monkeypatch: pytest.MonkeyPatch, explicit: bool, broken: bool, replace: bool
+) -> None:
+    dist = "ops_paused"
+    name = f"{TASK_ENTRY_POINT}.sync" if explicit else TASK_ENTRY_POINT
+    target = "missing_sync" if broken else "ios_get_config"
+    make_distribution(
+        site,
+        dist,
+        dist,
+        TASK_ALIASES,
+        {"nornir.plugins.operation_tasks": {name: f"{dist}:{target}"}},
+    )
+    start_loading()
+    original_load = importlib.metadata.EntryPoint.load
+    importing = threading.Event()
+    resume = threading.Event()
+
+    def pause_load(entry_point: importlib.metadata.EntryPoint) -> object:
+        if entry_point.name == name:
+            importing.set()
+            assert resume.wait(5), "the import could not resume"
+        return original_load(entry_point)
+
+    monkeypatch.setattr(importlib.metadata.EntryPoint, "load", pause_load)
+    with ThreadPoolExecutor() as executor:
+        future = executor.submit(OperationRegistry.load)
+        try:
+            assert importing.wait(5), "discovery did not reach the entry point"
+            if replace:
+                local = GetConfig.register(
+                    platform="ios", connection="napalm", task=other_ios_get_config, replace=True
+                )
+            else:
+                OperationRegistry.deregister(
+                    operation=GetConfig.name, platform="ios", connection="napalm", kind="sync"
+                )
+        finally:
+            resume.set()
+        if broken and not explicit:
+            with pytest.raises(OperationEntryPointError, match="missing_sync"):
+                future.result(timeout=5)
+        else:
+            future.result(timeout=5)
+
+    if replace:
+        assert OperationRegistry.get(*TASK_KEY, kind="sync") is local
+    else:
+        with pytest.raises(OperationNotRegisteredError):
+            OperationRegistry.get(*TASK_KEY, kind="sync")
+    expected = OperationEntryPointError if broken and not explicit else OperationNotRegisteredError
+    with pytest.raises(expected):
+        OperationRegistry.get(*TASK_KEY, kind="async")
 
 
 def test_init_nornir_does_not_load_entry_points(site: Path) -> None:
@@ -707,7 +1220,12 @@ def test_replace_overrides_a_task_whose_package_failed_to_load(site: Path) -> No
         replace=True,
     )
 
-    assert OperationRegistry.get("get_config", "junos", "napalm").task is junos_get_config
+    key = ("get_config", "junos", "napalm")
+    assert OperationRegistry.get(*key, kind="sync").task is junos_get_config
+    with pytest.raises(OperationEntryPointError, match="ops_get_config_junos"):
+        OperationRegistry.get(*key, kind="async")
+    with pytest.raises(OperationEntryPointError, match="ops_get_config_junos"):
+        OperationRegistry.get(*key)
 
 
 def test_a_registration_that_conflicts_with_a_package_fails_only_its_key(site: Path) -> None:

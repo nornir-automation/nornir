@@ -163,11 +163,12 @@ Run one action across vendors with Operations
 
 * An Operation is a class with a ``name``, an input model and an output model. A
   dataclass or a Pydantic model works as a model.
-* An implementation is a normal task for one platform and one connection. It receives
-  the input as ``params`` and returns the output model.
-* ``nr.run_operation()`` runs, on each host, the task registered for the platform of the
-  connection: the ``platform`` that the inventory sets for the connection, or the
-  platform of the host when the connection sets none. ``results()`` gives the final result of each host.
+* An implementation is a normal task for one platform, connection and execution kind.
+  It receives the input as ``params`` and returns the output model.
+* ``nr.run_operation()`` runs, on each host, the synchronous task registered for the
+  connection and its platform: the ``platform`` that the inventory sets for the
+  connection, or the platform of the host when the connection sets none. ``results()``
+  gives the final result of each host.
 * ``nr.submit_operation()``, ``nr.arun_operation()`` and ``nr.asubmit_operation()``
   follow the rules of ``submit``, ``astream`` and ``asubmit``.
 * ``GetVersion.register(platform=..., connection=..., task=...)`` registers a task from
@@ -254,6 +255,40 @@ What to check:
   entry-point group, and check that ``OperationRegistry.operations()`` lists them.
 
 Read more: :doc:`../howto/operations`.
+
+Provide both synchronous and asynchronous tasks
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+Register one task of each kind for the same Operation, platform and connection.
+Nornir infers the kind from the callable. Sync and async runs select their respective
+tasks while sharing the same input and output models. When switching modes on the same
+host, close any open connection from the previous mode first.
+
+``OperationRegistry.get(..., kind=...)`` and
+``OperationRegistry.deregister(..., kind=...)`` accept ``"sync"``, ``"async"``,
+``OperationKind.SYNC`` or ``OperationKind.ASYNC``. Import ``OperationKind`` from
+``nornir.core.operations``. ``Registration.kind`` is now typed as ``OperationKind``.
+Its members compare and format as strings. When both tasks are registered, lookup
+without a kind raises ``OperationAmbiguousRegistrationError``. Removal without a kind
+clears both tasks.
+
+In the ``nornir.plugins.operation_tasks`` entry-point group, the three-part name
+``<operation>.<platform>.<connection>`` infers the kind. The four-part name
+``<operation>.<platform>.<connection>.<kind>`` declares it. For example, a provider can
+publish both implementations in ``pyproject.toml``.
+
+.. code-block:: toml
+
+    [project.entry-points."nornir.plugins.operation_tasks"]
+    "get_version.eos.scrapli.sync" = "example.tasks:get_version"
+    "get_version.eos.scrapli.async" = "example.tasks:aget_version"
+
+A local replacement or removal protects the affected kind. Discovery skips protected
+four-part declarations. A three-part declaration is still imported if either kind
+needs discovery. If that import fails before the kind is known, the failure applies
+to every unprotected kind. A failure scoped to one kind leaves the other kind usable.
+Use ``OperationRegistry.load()`` or ``OperationRegistry.operations()`` to check the
+entire registry for discovery errors.
 
 Follow, stop and time-limit runs with your current runner
 ---------------------------------------------------------

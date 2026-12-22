@@ -140,3 +140,21 @@ def test_a_subtask_input_of_another_model_is_rejected(tmp_path: Path) -> None:
 
     assert "snippet.py:8: error:" in report
     assert "Found 1 error" in report
+
+
+def test_non_string_kind_filters_are_rejected(tmp_path: Path) -> None:
+    report = check(
+        tmp_path,
+        """
+        from nornir.core.operations import OperationRegistry
+
+        OperationRegistry.get("get_config", "ios", "napalm", kind=42)
+        OperationRegistry.deregister(
+            operation="get_config", platform="ios", connection="napalm", kind=object()
+        )
+        """,
+    )
+
+    incompatible_kind = 'Argument "kind" to "{}" of "OperationRegistry" has incompatible type'
+    assert f'{incompatible_kind.format("get")} "int"' in report
+    assert f'{incompatible_kind.format("deregister")} "object"' in report

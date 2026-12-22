@@ -4,6 +4,7 @@ import asyncio
 import pickle  # noqa: S403 - round trips of the errors defined by nornir
 import time
 import traceback
+from importlib import metadata
 from typing import TYPE_CHECKING, Any
 
 import pytest
@@ -24,7 +25,7 @@ from nornir.core.exceptions import (
     TaskTimeoutError,
 )
 from nornir.core.inventory import ConnectionOptions
-from nornir.core.operations import Operation, OperationRegistry
+from nornir.core.operations import OPERATION_TASKS_GROUP, Operation, OperationRegistry
 from nornir.core.run import RunOptions
 from nornir.core.task import PartialResult, Result, Task
 from nornir.plugins.runners import AsyncioRunner, SerialRunner, ThreadedRunner
@@ -32,6 +33,7 @@ from tests.core.operations_helpers import (
     Backup,
     BackupInput,
     BackupOutput,
+    DualModeTasks,
     GetConfig,
     GetConfigInput,
     GetConfigOutput,
@@ -331,12 +333,12 @@ def test_input_model_with_model_validate() -> None:
 @pytest.mark.parametrize("runner", RUNNERS)
 def test_asynchronous_task_on_a_synchronous_run_fails_the_host(runner: RunnerPlugin) -> None:
     register_get_config()
+    OperationRegistry.deregister(operation="get_config", platform="ios", connection="napalm")
     OperationRegistry.register(
         operation="get_config",
         platform="ios",
         connection="napalm",
         task=aios_get_config,
-        replace=True,
     )
     nr = make_nornir(runner)
 
@@ -588,6 +590,143 @@ def test_params_callable_that_returns_an_invalid_input_fails_only_that_host() ->
 
 
 # --- Selection of the task for each host ------------------------------------------------
+
+
+@pytest.mark.parametrize("submitted", [False, True], ids=["stream", "submitted"])
+@pytest.mark.parametrize(
+    ("kinds", "expected_error"),
+    [
+        pytest.param(("sync", "async"), None, id="both-sync-first"),
+        pytest.param(("async", "sync"), None, id="both-async-first"),
+        pytest.param(("sync",), None, id="sync-only"),
+        pytest.param(("async",), AsyncTaskOnSyncRunError, id="async-only"),
+        pytest.param((), OperationNotRegisteredError, id="neither"),
+    ],
+)
+def test_sync_dispatch_selects_the_kind_for_the_connection_platform(
+    submitted: bool,
+    kinds: tuple[str, ...],
+    expected_error: type[AsyncTaskOnSyncRunError | OperationNotRegisteredError] | None,
+) -> None:
+    tasks = DualModeTasks()
+    for kind in kinds:
+        task = tasks.sync if kind == "sync" else tasks.async_
+        GetConfig.register(platform="eos", connection="scrapli", task=task)
+    nr = make_nornir(
+        ThreadedRunner(num_workers=2) if submitted else SerialRunner(), {"switch": "ios"}, "scrapli"
+    )
+    nr.inventory.hosts["switch"].connection_options["scrapli"] = ConnectionOptions(platform="eos")
+    params = GetConfigInput(retrieve="startup")
+
+    run = (
+        nr.submit_operation(GetConfig, params) if submitted else nr.run_operation(GetConfig, params)
+    )
+    events = list(run.results())
+    aggregate = run.result()
+
+    assert len(events) == 1
+    result = events[0]
+    assert result.host is nr.inventory.hosts["switch"]
+    assert result.name == "get_config"
+    assert result.failed == aggregate.failed == (expected_error is not None)
+    assert tasks.async_hosts == []
+    if expected_error is None:
+        assert result.exception is None
+        assert result.result == GetConfigOutput(config="sync startup switch")
+        assert tasks.sync_hosts == ["switch"]
+    else:
+        error = result.exception
+        assert isinstance(error, (AsyncTaskOnSyncRunError, OperationNotRegisteredError))
+        assert type(error) is expected_error
+        assert error.operation == GetConfig.name
+        assert error.host_name == "switch"
+        assert tasks.sync_hosts == []
+        if isinstance(error, AsyncTaskOnSyncRunError):
+            assert error.task_name == "async_"
+        else:
+            assert error.platform == "eos"
+            assert error.connection == "scrapli"
+
+
+def test_missing_sync_registration_lists_each_platform_and_connection_once() -> None:
+    tasks = DualModeTasks()
+    GetConfig.register(platform="eos", connection="scrapli", task=tasks.sync)
+    GetConfig.register(platform="eos", connection="scrapli", task=tasks.async_)
+    GetConfig.register(platform="eos", connection="napalm", task=tasks.sync)
+    nr = make_nornir(SerialRunner(), {"switch": "eos", "router": "eos"}, "scrapli")
+    nr.inventory.hosts["router"].connection_options["scrapli"] = ConnectionOptions(platform="junos")
+
+    result = nr.run_operation(GetConfig).result()
+
+    assert result["switch"].result == GetConfigOutput(config="sync running switch")
+    error = result["router"].exception
+    assert isinstance(error, OperationNotRegisteredError)
+    assert (error.host_name, error.platform, error.connection) == ("router", "junos", "scrapli")
+    assert error.registered == ("eos.napalm", "eos.scrapli")
+    assert nr.data.failed_hosts == {"router"}
+    assert tasks.sync_hosts == ["switch"]
+    assert tasks.async_hosts == []
+
+
+@pytest.mark.parametrize(
+    ("async_targets", "async_error"),
+    [
+        pytest.param(
+            (
+                "tests.core.operations_helpers:aeos_get_config",
+                "tests.core.operations_helpers:aios_get_config",
+            ),
+            OperationAlreadyRegisteredError,
+            id="conflicting",
+        ),
+        pytest.param(
+            ("tests.core.operations_helpers:ios_get_config",),
+            OperationEntryPointError,
+            id="mislabeled",
+        ),
+        pytest.param(
+            ("missing_async_operations_package:get_config",),
+            OperationEntryPointError,
+            id="unimportable",
+        ),
+    ],
+)
+def test_sync_dispatch_is_isolated_from_async_provider_failures(
+    monkeypatch: pytest.MonkeyPatch,
+    async_targets: tuple[str, ...],
+    async_error: type[OperationError],
+) -> None:
+    declarations = metadata.EntryPoints(
+        [
+            metadata.EntryPoint(
+                name="get_config.eos.scrapli.sync",
+                value="tests.core.operations_helpers:eos_get_config",
+                group=OPERATION_TASKS_GROUP,
+            ),
+            *(
+                metadata.EntryPoint(
+                    name=f"get_config.{platform}.scrapli.async",
+                    value=target,
+                    group=OPERATION_TASKS_GROUP,
+                )
+                for platform in ("eos", "junos")
+                for target in async_targets
+            ),
+        ]
+    )
+    monkeypatch.setattr(metadata, "entry_points", declarations.select)
+    monkeypatch.setattr(OperationRegistry, "_loaded", False)
+    nr = make_nornir(SerialRunner(), {"switch": "eos", "router": "junos"}, "scrapli")
+
+    result = nr.run_operation(GetConfig).result()
+
+    assert result["switch"].exception is None
+    assert result["switch"].result == GetConfigOutput(config="eos running switch")
+    assert isinstance(result["router"].exception, OperationNotRegisteredError)
+    assert nr.data.failed_hosts == {"router"}
+    for platform in ("eos", "junos"):
+        with pytest.raises(async_error):
+            OperationRegistry.get(GetConfig.name, platform, "scrapli", kind="async")
 
 
 def test_the_platform_of_the_connection_selects_the_task() -> None:

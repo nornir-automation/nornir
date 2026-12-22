@@ -679,6 +679,23 @@ class OperationNotRegisteredError(OperationError):
         super().__init__(operation, message)
 
 
+class OperationAmbiguousRegistrationError(OperationError):
+    """Raised when a lookup without a kind finds both a sync and an async task."""
+
+    platform: str
+    connection: str
+
+    def __init__(self, operation: str, platform: str, connection: str) -> None:
+        self.platform = platform
+        self.connection = connection
+        super().__init__(
+            operation,
+            f"both sync and async tasks are registered for operation {operation!r} "
+            f"on platform {platform!r} with connection {connection!r}. "
+            'Pass kind="sync" or kind="async" to select a task.',
+        )
+
+
 class OperationAlreadyRegisteredError(OperationError):
     """Raised when a registration conflicts with an existing one.
 
