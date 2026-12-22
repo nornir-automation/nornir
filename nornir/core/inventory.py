@@ -763,10 +763,12 @@ class Host(InventoryElement):  # noqa: PLR0904 - the public lifecycle API adds f
         self._check_connection_ambiguity(connection)
         # Share an open already in progress: wait for it, then take the cache-hit path.
         # A failed open raises here too; a cancelled one lets this call open itself.
-        # Shield the shared future: cancelling one waiter must not cancel the open's
-        # outcome for the opener and the other waiters.
+        # Wait without awaiting the shared future itself: cancelling one waiter must not
+        # cancel the open's outcome for the opener and the other waiters. asyncio.shield
+        # would do that too, but Python 3.14 logs an error when the open then fails.
         while (pending := self._opening.get(connection)) is not None:
-            await asyncio.shield(pending)
+            await asyncio.wait([pending])
+            pending.result()
         self._check_connection_lookup(connection)
         existing = self.connections.get(connection)
         if existing is not None:

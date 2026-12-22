@@ -4,8 +4,45 @@ An Operation is a contract: a subclass of :class:`Operation` with a ``name``, an
 model and an output model. Implementations are plain tasks, registered for one
 ``(operation, platform, connection)`` key with :meth:`OperationRegistry.register` or
 through the ``nornir.plugins.operation_tasks`` entry-point group. Run an Operation with
-:meth:`nornir.core.Nornir.run_operation`; each host runs the task registered for its
-platform and returns a result typed with the output model.
+:meth:`nornir.core.Nornir.run_operation`; each host runs the task registered for the
+platform of the connection and returns a result typed with the output model.
+
+.. rubric:: Design notes
+
+- The task of each host is selected by a private subclass of
+  :class:`~nornir.core.task.Task`, not by a dispatcher function passed as the task. The
+  selected task is called from the same line of ``Task`` as any other task, so a
+  traceback or a debugger shows no extra frame, and processors receive the selected
+  task. Deadlines, cancellation, partial results and processors use the code path of
+  every other run.
+- The task is selected when the host starts, not before the run. A host whose
+  selection fails is then recorded as any failed host, and needs no second recording
+  path.
+- The kind of a task, synchronous or asynchronous, is known only once the task is
+  selected, so it is checked for each host. Raising before the run when one host has a
+  task of the wrong kind was rejected: the other hosts can still run.
+- One input given for the whole run is built once and shared by every host. It is not
+  copied for each host, because a model is not required to support copying.
+- The output is checked with ``isinstance()``. Validating it again with
+  ``model_validate`` was rejected: it would convert a value of the wrong type and hide a
+  mistake in the task.
+- :class:`OperationRegistry` is its own class, not a
+  :class:`~nornir.core.plugins.register.PluginRegister`: the key is the triple
+  ``(operation, platform, connection)``, each registration records where it came from,
+  and ``PluginRegister`` has no ``replace`` rule.
+- The entry points are loaded the first time the registry is read, not in
+  ``InitNornir``. Loading imports every installed implementation module, so a package
+  that cannot be imported would otherwise break programs that never run an Operation.
+  For the same reason an error is recorded for its Operation name or for its key, and is
+  raised only when that name or key is looked up.
+- There are two fixed entry-point groups. One group for each Operation was rejected,
+  because ``importlib.metadata`` cannot list the groups that share a prefix, and
+  :meth:`OperationRegistry.operations` must list every Operation.
+- An Operation is run with its own methods, such as ``submit_operation``, and not with
+  a ``background=True`` argument, so that each method has one return type.
+- The default connection is the ``core.operation_connection`` setting. A new
+  ``operations`` section in the configuration was rejected, because it would add a
+  keyword argument to ``InitNornir``.
 """
 
 from __future__ import annotations
@@ -120,7 +157,9 @@ class Operation(Generic[InT, OutT]):
             name = "get_napalm_config"
 
     Two different classes with the same ``name`` can both be defined. The conflict is
-    raised when the name is looked up, for example when the Operation is run.
+    raised when the name is looked up, for example when the Operation is run. A class
+    with the same module and qualified name as the one registered replaces it, so a
+    notebook cell or a reloaded module can define the Operation again.
 
     Raises:
         TypeError: a type argument is neither a class nor a type variable, a model cannot
@@ -766,12 +805,27 @@ def _describe_input_error(model: type[Any], error: Exception) -> str:
     return reason
 
 
-def _build_input(operation: str, model: type[Any], value: Any, host_name: str | None = None) -> Any:
+def _build_input(
+    operation: str,
+    model: type[Any],
+    value: Any,
+    host_name: str | None = None,
+    *,
+    accepts_callable: bool = False,
+) -> Any:
     """Build the input of an Operation from what the caller passed.
 
     ``None`` builds the model with no argument, an instance of the model is used as it
     is, and anything else goes to the model's ``model_validate`` when it has one, or is
     passed as keyword arguments when it is a mapping.
+
+    Arguments:
+        operation: Name of the Operation
+        model: The input model
+        value: What the caller passed
+        host_name: Name of the host the input is built for, if it is built for one host
+        accepts_callable: Whether the caller could have passed a callable that receives
+            the host instead; the error for a value of the wrong type then says so
 
     Returns:
         An instance of ``model``.
@@ -784,11 +838,13 @@ def _build_input(operation: str, model: type[Any], value: Any, host_name: str | 
         return value
     validate = getattr(model, "model_validate", None)
     if value is not None and not callable(validate) and not isinstance(value, Mapping):
+        expected = (
+            f"{model.__name__}, a mapping of its fields, or a callable that receives the host"
+            if accepts_callable
+            else f"{model.__name__} or a mapping of its fields"
+        )
         raise OperationInputError(
-            operation,
-            f"expected {model.__name__}, a mapping of its fields, or a callable that "
-            f"receives the host, got {type(value).__name__!r}",
-            host_name,
+            operation, f"expected {expected}, got {type(value).__name__!r}", host_name
         )
     try:
         if value is None:
@@ -1022,7 +1078,7 @@ class _OperationTask(Task):
         self._set_input(host, value)
 
     def _select(self, host: Host, asynchronous: bool) -> None:
-        """Set ``self.task`` to the task registered for the host's platform.
+        """Set ``self.task`` to the task registered for the platform of the connection.
 
         The platform is the one of the connection, ``connection_options.<connection>.
         platform`` in the inventory, or the host's ``platform`` when the connection sets
@@ -1089,6 +1145,9 @@ class _OperationTask(Task):
             output_model.__name__,
             self.host.name,
         )
+        # The message names the task as the user wrote it; the attribute identifies it.
+        if self._selected_task_name is not None:
+            output_error.task_name = self._selected_task_name
         self._set_context(output_error, self._selected_task_name)
         logger.error("Host %r: %s", self.host.name, output_error)
         return Result(

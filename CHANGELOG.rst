@@ -4,6 +4,31 @@ Changelog
 Unreleased
 ----------
 
+- Fixed, relative to 3.7.0b1 (#1142):
+
+  - ``OperationOutputError.task_name`` holds the module and the qualified name of the
+    task, as on every other ``OperationError``. It held the name of the task without
+    the module. The message of the error is unchanged.
+  - The message of ``TaskTimeoutError`` names the per-host timeout for a host whose
+    per-host deadline passed before its task began. It named the run timeout.
+  - The ``OperationInputError`` raised by ``Task.run_operation`` and
+    ``Task.arun_operation`` for an input of the wrong type no longer offers a callable,
+    which these methods do not accept. The same applies when a ``params`` callable
+    returns a value of the wrong type.
+  - ``Host.aget_connection`` no longer makes Python 3.14 log "exception in shielded
+    future" when a call that waits for a connection to open is cancelled and the open
+    then fails.
+- Changed how asynchronous cleanup closes connections, relative to 3.7.0b1 (#1140):
+
+  - ``Host.aclose_connection`` removes a connection from the host before it closes it,
+    as ``Host.close_connection`` does. A connection whose close fails or is cancelled
+    is no longer kept for a retry: the next ``get_connection`` or ``aget_connection``
+    opens a new connection.
+  - A synchronous ``close``, for a legacy plugin or a connection opened in sync mode,
+    runs in a worker thread during asynchronous cleanup and no longer blocks the event
+    loop. That thread is usually not the one that ran ``open``.
+  - ``Host.aopen_connection`` checks the synchronous methods of a plugin that declares
+    both modes before it calls ``aopen``, not after.
 - Operations, after the first catalog of Operations was written outside the core (#1137):
 
   - ``Operation.register(platform=..., connection=..., task=...)`` registers a task from

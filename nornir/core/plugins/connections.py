@@ -1,3 +1,36 @@
+"""Contracts and registers of connection plugins.
+
+:class:`ConnectionPlugin` is the synchronous contract that existing plugins implement.
+:class:`CapabilityConnectionPlugin` and its facets are for plugins that declare whether
+they support synchronous use, asyncio use, or both.
+
+.. rubric:: Design notes
+
+- A capability-aware plugin declares its modes in ``get_capabilities()``. Detecting the
+  modes from the methods a plugin has was rejected: a plugin can have an asynchronous
+  helper without supporting asyncio use. A third value ``"both"`` was rejected in favour
+  of a set of the two modes.
+- Capability-aware plugins have their own register and their own entry-point group,
+  ``nornir.plugins.capability_connections``. A plugin found in the legacy group cannot
+  be told apart from a legacy plugin that happens to have asynchronous methods, so the
+  legacy group keeps meaning "synchronous only".
+- ``PluginRegister.available`` is a class attribute, shared by every register that does
+  not assign its own. :data:`CapabilityConnectionPluginRegister` assigns its own
+  dictionary, so a name is found only where it was registered. Changing the storage of
+  ``PluginRegister`` itself was left out, because existing code relies on it.
+- A name registered in both registers is an error, whatever the mode of the call.
+  Choosing a register from the mode was rejected: the same name would then mean two
+  plugins.
+- A connection is bound to the mode that opened it, and
+  :class:`~nornir.core.inventory.Host` records the mode. The synchronous and asyncio
+  transports of the client libraries surveyed (Scrapli, httpx, asyncssh, paramiko,
+  netmiko) are different objects, so serving one open connection from both modes was
+  rejected. Recording the mode on the host means a plugin keeps no mode state.
+- Concurrent ``aget_connection`` calls for a name that is opening wait on one future
+  for that name. A lock for each name was rejected: the second caller would repeat the
+  lookup, where a future carries the outcome of the open.
+"""
+
 from __future__ import annotations
 
 from typing import Any, Literal, Protocol

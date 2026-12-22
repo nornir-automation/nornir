@@ -59,6 +59,13 @@ def test_except_exception_does_not_catch_an_interruption() -> None:
             "Task 'upgrade' on host 'rtr-1' did not start before the run timeout of 3600 seconds.",
         ),
         (
+            TaskTimeoutError("rtr-1", "upgrade", 600, "host", started=False),
+            (
+                "Task 'upgrade' on host 'rtr-1' did not start before its per-host timeout of "
+                "600 seconds."
+            ),
+        ),
+        (
             TaskTimeoutError("rtr-1", "upgrade", 0.5, "host"),
             "Task 'upgrade' on host 'rtr-1' exceeded its per-host timeout of 0.5 seconds.",
         ),

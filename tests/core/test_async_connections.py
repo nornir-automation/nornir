@@ -604,7 +604,9 @@ def test_waiters_receive_a_failed_open_and_reopen_after_a_cancelled_one(cancel: 
 
 
 @pytest.mark.parametrize("fail", [False, True])
-def test_cancelled_waiter_does_not_cancel_the_open_for_the_others(fail: bool) -> None:
+def test_cancelled_waiter_does_not_cancel_the_open_for_the_others(
+    fail: bool, caplog: pytest.LogCaptureFixture
+) -> None:
     async def scenario() -> None:
         host = Host("host")
         config = Config()
@@ -638,7 +640,11 @@ def test_cancelled_waiter_does_not_cancel_the_open_for_the_others(fail: bool) ->
         assert len(AsyncPlugin.instances) == 1
         assert host._opening == {}
 
-    asyncio.run(scenario())
+    with caplog.at_level(logging.ERROR, logger="asyncio"):
+        asyncio.run(scenario())
+
+    # Python 3.14 logs the failure of a shielded future whose waiter was cancelled.
+    assert [record.getMessage() for record in caplog.records if record.name == "asyncio"] == []
 
 
 @pytest.mark.parametrize("cancel", [False, True])
@@ -1090,12 +1096,17 @@ def test_async_close_keeps_a_replacement_cached_while_the_old_connection_closes(
 def inventory_log(caplog: pytest.LogCaptureFixture) -> Iterator[pytest.LogCaptureFixture]:
     # Nornir's logging configuration stops "nornir" from propagating to the root logger,
     # where caplog listens, so attach its handler to the inventory logger directly.
+    # Stop this logger from propagating as well: when no earlier test has applied Nornir's
+    # logging configuration, each record would otherwise reach the handler twice.
     logger = logging.getLogger("nornir.core.inventory")
+    propagate = logger.propagate
+    logger.propagate = False
     logger.addHandler(caplog.handler)
     try:
         yield caplog
     finally:
         logger.removeHandler(caplog.handler)
+        logger.propagate = propagate
 
 
 def test_sync_bulk_cleanup_attempts_every_entry_and_raises_the_first_error(

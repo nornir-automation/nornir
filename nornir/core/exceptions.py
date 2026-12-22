@@ -388,7 +388,8 @@ class TaskTimeoutError(TaskInterruptedError):
         task_name: Name of the interrupted task
         timeout: The deadline that passed, in seconds
         scope: ``"host"`` for the per-host deadline, ``"run"`` for the run deadline
-        started: ``False`` when the host never started before the run deadline
+        started: ``False`` when the task of the host had not begun when the deadline
+            passed
 
     """
 
@@ -410,7 +411,8 @@ class TaskTimeoutError(TaskInterruptedError):
     def _message(self) -> str:
         subject = f"Task {self.task_name!r} on host {self.host_name!r}"
         if not self.started:
-            return f"{subject} did not start before the run timeout of {self.timeout:g} seconds."
+            deadline = "its per-host timeout" if self.scope == "host" else "the run timeout"
+            return f"{subject} did not start before {deadline} of {self.timeout:g} seconds."
         if self.scope == "host":
             return f"{subject} exceeded its per-host timeout of {self.timeout:g} seconds."
         return f"{subject} exceeded the run timeout of {self.timeout:g} seconds."
@@ -422,7 +424,8 @@ class RunnerCapabilityError(Exception):
     Arguments:
         runner_name: Class name of the runner
         capability: The entry point that was requested: ``submit``, ``stream``,
-            ``asubmit`` or ``astream``
+            ``asubmit``, ``astream``, ``run_operation``, ``submit_operation``,
+            ``arun_operation`` or ``asubmit_operation``
         background: ``True`` when the runner supports streaming but not background runs
 
     """
@@ -716,7 +719,19 @@ class OperationConnectionNotSetError(OperationError):
 
 
 class OperationEntryPointError(OperationError):
-    """Raised when an installed distribution declares an invalid Operation entry point."""
+    """Raised when an installed distribution declares an invalid Operation entry point.
+
+    The entry point has an invalid name or value, or its module cannot be imported. The
+    error is raised when the Operation it names is looked up, not when the entry points
+    are loaded.
+
+    Arguments:
+        operation: Name of the Operation the entry point names
+        distribution: Name of the distribution that declares the entry point
+        entry_point: Name of the entry point
+        reason: What is wrong with the entry point
+
+    """
 
     def __init__(self, operation: str, distribution: str, entry_point: str, reason: str) -> None:
         self.distribution = distribution

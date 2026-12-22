@@ -1,3 +1,23 @@
+"""The runners included with Nornir: serial, threaded and asyncio.
+
+.. rubric:: Design notes
+
+- ``AsyncioRunner`` is registered in the existing ``nornir.plugins.runners`` group and
+  is selected like any runner, so ``InitNornir``, ``with_runner`` and the configuration
+  need no asynchronous variant.
+- ``AsyncioRunner`` treats an error as ``ThreadedRunner`` does: an error that escapes
+  one host, for example from a processor hook, lets the other hosts finish and is then
+  raised. Changing the runner must not change whether a device can be interrupted
+  partway through a change. Recording such an error as the failed result of the host
+  was rejected, because it would hide a defect of the processor among the results.
+- ``num_workers`` limits the number of hosts in flight, and with it the load on the
+  devices and the services the tasks call. ``AsyncioRunner`` therefore has the default
+  of ``ThreadedRunner``, 20, although coroutines would allow more.
+- ``SerialRunner`` supports ``stream`` and not ``submit``: it has no background thread,
+  so that a debugger breakpoint in a task works. It starts the next host only when the
+  consumer asks for the next event.
+"""
+
 from __future__ import annotations
 
 import asyncio
@@ -202,6 +222,10 @@ class AsyncioRunner:
         per_host_timeout: Seconds each host may run, counted from the moment it starts
         timeout: Seconds the whole run may take
 
+    Raises:
+        TypeError: ``num_workers`` is not an integer
+        ValueError: ``num_workers`` is zero or negative
+
     """
 
     cancellation_depth: CancellationDepth = "immediate"
@@ -237,8 +261,8 @@ class AsyncioRunner:
         """Run one task copy per host with bounded concurrency and ordered results.
 
         Every host finishes before an error that escaped one host, for example from a
-        processor hook, is raised, as :class:`ThreadedRunner` behaves. Only a
-        cancellation by the caller interrupts the hosts still running.
+        processor hook, is raised, as :class:`ThreadedRunner` behaves. Only a deadline
+        of the runner or a cancellation by the caller interrupts the hosts still running.
 
         Returns:
             Results keyed in the same order as ``hosts``.

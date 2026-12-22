@@ -198,8 +198,8 @@ class Task:
         records the interruption. Outside a run started with a streaming runner, it does
         nothing.
 
-        Every ``yield`` of a progress-reporting task and the start of every subtask are
-        checkpoints too.
+        Every ``yield`` of a progress-reporting task, the start of every subtask and the
+        return of every subtask are checkpoints too.
         """
         if self._host_state is not None:
             self._host_state.check()

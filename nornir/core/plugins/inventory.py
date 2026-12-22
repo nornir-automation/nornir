@@ -1,3 +1,42 @@
+"""Contracts and registers of inventory plugins and transform functions.
+
+:class:`InventoryPlugin` is the synchronous contract that existing plugins implement.
+:class:`CapabilityInventoryPlugin` and its facets are for plugins that declare whether
+they load the inventory synchronously, asynchronously, or both. The loading itself is in
+:func:`nornir.init_nornir.load_inventory` and :func:`nornir.init_nornir.aload_inventory`.
+
+.. rubric:: Design notes
+
+- Asynchronous loading uses the capability pattern of the connection plugins: one
+  register, one entry-point group, and a declaration read from ``get_capabilities()``.
+  A separate ``AsyncInventoryPlugin`` contract with its own group was rejected, so that
+  a plugin author learns one pattern.
+- ``get_capabilities()`` is an instance method, as for connection plugins, so the
+  declaration can depend on the options of the plugin. A class method was rejected
+  because it differs from the connection contract. Detecting the modes from the methods
+  a plugin has was rejected for the reason given in
+  :mod:`nornir.core.plugins.connections`.
+- ``AInitNornir`` runs a synchronous ``load`` with :func:`asyncio.to_thread`. It needs
+  no dependency, uses the default executor of the running loop, and copies the caller's
+  :mod:`contextvars` context into the thread; ``loop.run_in_executor`` does not copy
+  it. An executor or a daemon thread owned by Nornir was rejected: Nornir would manage
+  concurrency outside its runner, and the thread would not follow the shutdown of the
+  application's executor.
+- A legacy plugin is also constructed in the worker thread, because its constructor was
+  never required to perform no I/O. A capability-aware plugin is constructed on the
+  event loop, because its declaration is read before anything is loaded.
+- An asynchronous transform function is awaited for one host at a time. Awaiting the
+  hosts concurrently would need rules for a failure on one host.
+- A transform function is called according to how it is defined, not according to the
+  register it was found in. An error for a function registered in the "wrong" register
+  was rejected: it adds an error and helps no user.
+- ``SimpleInventory`` has no ``aload``: it reads local files, and ``AInitNornir``
+  already runs its ``load`` in a worker thread.
+- The inventory errors are separate classes from the connection errors, which derive
+  from ``ConnectionException``. A shared base class for the ambiguity errors is
+  possible later.
+"""
+
 from __future__ import annotations
 
 import inspect

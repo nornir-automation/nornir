@@ -39,10 +39,17 @@ Or, if using ``poetry``::
 Where PATH is:
 
 * ``nornir.plugins.inventory`` - for inventory plugins
+* ``nornir.plugins.capability_inventory`` - for capability-aware inventory plugins
 * ``nornir.plugins.transform_function`` - for transform functions
+* ``nornir.plugins.async_transform_function`` - for transform functions defined with
+  ``async def``
 * ``nornir.plugins.runners`` - for runners
 * ``nornir.plugins.connections`` - for legacy synchronous connection plugins
 * ``nornir.plugins.capability_connections`` - for capability-aware connection plugins
+* ``nornir.plugins.operations`` - for Operation classes
+* ``nornir.plugins.operation_tasks`` - for the tasks that implement an Operation
+
+The two Operation groups have their own naming rules, described under `Operations`_.
 
 Where NAME is the way you want to refer to it later on and ``path.to:Plugin`` the import path. For instance::
 
@@ -86,6 +93,18 @@ Inventory
 
 An inventory plugin is a nornir plugin that allows nornir to create an Inventory object from an external source
 
+There are two inventory plugin registries. ``InventoryPluginRegister`` and the
+``nornir.plugins.inventory`` entry-point group retain the existing synchronous contract.
+``CapabilityInventoryPluginRegister`` and the ``nornir.plugins.capability_inventory``
+entry-point group are for plugins that declare whether they load synchronously,
+asynchronously, or both. See :doc:`../howto/writing_capability_inventory_plugins`.
+
+The legacy inventory, transform function, runner and connection registers share one
+dictionary of names. Calling ``deregister_all()`` on one of them gives that register a
+new, empty dictionary of its own: the other registers keep their plugins, and that
+register no longer shares names with them. The capability-aware registers each have
+their own dictionary.
+
 Included
 ________
 
@@ -99,6 +118,11 @@ Transform functions
 A transform function is a plugin that manipulates the inventory independently from the inventory plugin used. Useful to extend data using the environment, a secret store or similar.
 
 During inventory initialization, the transform function will be called in a for loop for each host. The transform function takes a host object as the first parameter and additional keyword arguments as specified in the `config.inventory.transform_function_options` dictionary.
+
+A transform function defined with ``async def`` is registered in
+``AsyncTransformFunctionRegister`` or the ``nornir.plugins.async_transform_function``
+entry-point group, and runs with ``await AInitNornir(...)``. See
+:doc:`../howto/writing_capability_inventory_plugins`.
 
 Runners
 -------
@@ -116,6 +140,36 @@ ________
   :undoc-members:
 
 For more details about the included runners, read the :doc:`execution_model`.
+
+Operations
+----------
+
+An Operation is an action defined once, with a typed input and a typed output, and
+implemented by one task for each platform and connection. See the executed
+:doc:`../howto/operations` notebook for usage. A package publishes Operations and their
+tasks through two entry-point groups:
+
+* ``nornir.plugins.operations`` publishes Operation classes. The entry-point name is the
+  name of the Operation, and the value is the class. The ``name`` attribute of the class
+  must be equal to the entry-point name.
+* ``nornir.plugins.operation_tasks`` publishes tasks. The entry-point name is
+  ``<operation>.<platform>.<connection>``: exactly three parts, none of them empty. The
+  name of an Operation, a platform or a connection therefore cannot contain a dot.
+
+For instance::
+
+    [project.entry-points."nornir.plugins.operations"]
+    get_config = "my_package.operations:GetConfig"
+
+    [project.entry-points."nornir.plugins.operation_tasks"]
+    "get_config.ios.napalm" = "my_package.operations:ios_get_config"
+
+Nornir loads both groups the first time an Operation is run or listed. An entry point
+cannot replace a task that is already registered for the same Operation, platform and
+connection: the conflict is reported as ``OperationAlreadyRegisteredError`` on the
+hosts that select that task. An entry point that breaks one of the naming rules is
+reported as ``OperationEntryPointError`` when the Operation it names is run. To replace
+a registration, call ``OperationRegistry.register(..., replace=True)``.
 
 Processors
 ----------
