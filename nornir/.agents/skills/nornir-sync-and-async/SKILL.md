@@ -124,4 +124,3 @@ Rules for tasks that call blocking libraries:
 - [How to load the inventory from an async application](https://nornir.readthedocs.io/en/stable/howto/async_inventory.html)
 - [How to follow, stop and time-limit long-running tasks](https://nornir.readthedocs.io/en/stable/howto/long_running_tasks.html)
 - [Execution model](https://nornir.readthedocs.io/en/stable/plugins/execution_model.html)
-- [Testing the 3.7 pre-releases](https://nornir.readthedocs.io/en/stable/upgrading/testing_3_7_prereleases.html)

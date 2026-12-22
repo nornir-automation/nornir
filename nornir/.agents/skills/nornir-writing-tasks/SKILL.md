@@ -19,12 +19,12 @@ from nornir.core.task import Result, Task
 
 @dataclass
 class Facts:
-    hostname: str
-    platform: str
+    name: str
+    platform: str | None
 
 
 def get_facts(task: Task) -> Result[Facts]:
-    facts = Facts(hostname=task.host.hostname or "", platform=task.host.platform or "")
+    facts = Facts(name=task.host.name, platform=task.host.platform)
     return Result(host=task.host, result=facts)
 ```
 
@@ -79,6 +79,5 @@ TODO: error handling inside tasks (raise or return a failed `Result`), `severity
 ## Sources
 
 - [Processing results tutorial, "Typing the results"](https://nornir.readthedocs.io/en/stable/tutorial/task_results.html#Typing-the-results)
-- [Testing the 3.7 pre-releases](https://nornir.readthedocs.io/en/stable/upgrading/testing_3_7_prereleases.html)
 - [Nornir 3.7.0 release notes](https://github.com/nornir-automation/nornir/releases/tag/v3.7.0)
 - [Typed results pull request #1129](https://github.com/nornir-automation/nornir/pull/1129)
