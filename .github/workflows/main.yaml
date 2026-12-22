@@ -72,6 +72,18 @@ jobs:
           - ubuntu-latest
           - macos-15
           - windows-2022
+        # Pull requests test macOS on the oldest and newest supported Python only, because
+        # GitHub has few macOS runners. On main, develop and tags the platform below is
+        # 'none', which matches no job, so all versions run.
+        exclude:
+          - platform: ${{ github.event_name == 'pull_request' && 'macos-15' || 'none' }}
+            python-version: "3.11"
+          - platform: ${{ github.event_name == 'pull_request' && 'macos-15' || 'none' }}
+            python-version: "3.12"
+          - platform: ${{ github.event_name == 'pull_request' && 'macos-15' || 'none' }}
+            python-version: "3.13"
+          - platform: ${{ github.event_name == 'pull_request' && 'macos-15' || 'none' }}
+            python-version: "3.14"
     runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v6

@@ -113,6 +113,8 @@ Tests
 -------------
 As part of the automatic CI on every pull request, besides coding style checks and linting with ``ruff``, static type checking with ``mypy``, unit tests with ``pytest``, docs generation with ``sphinx`` and ``nbsphinx`` (for Jupyter notebooks) and verification of outputs in Jupyter notebook tutorials with pytest plugin ``nbval``.
 
+Pull requests run the tests on every supported Python version on Linux and Windows. On macOS they run on Python 3.10 and 3.15 only, because GitHub has few macOS runners. The other macOS versions run after the merge, on each push to ``main`` or ``develop``, and for each tag.
+
 After modifying any code in the core, at first, we recommend running unit tests locally before running the whole test suite (which takes longer time):
 
 .. code-block:: bash

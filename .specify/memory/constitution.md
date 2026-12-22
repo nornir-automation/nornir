@@ -1,21 +1,23 @@
 <!--
-Sync Impact Report — v1.2.0
+Sync Impact Report — v1.3.0
 =====================================
-Version change: 1.1.0 → 1.2.0 (MINOR: Principle V guidance materially expanded)
+Version change: 1.2.0 → 1.3.0 (MINOR: which CI jobs a pull request must pass)
 
 Modified principles:
-  - V. Executable, Current Documentation: the agent skills bundled under
-    nornir/.agents/skills/ are documentation. A change to behaviour or public API that a skill
-    describes updates the skill in the same pull request; skills describe only APIs in the
-    release they ship with; removed APIs are removed from skills and deprecated APIs are not
-    recommended. The skills ship in the wheel and `make wheel` checks that they are there.
+  - IV. Tested Across the Whole Support Matrix: states which jobs run on a pull request and
+    which run after merge. Pull requests test macOS on the oldest and newest supported Python
+    only. The supported versions and platforms do not change.
+
+Modified sections:
+  - Development Workflow: a pull request must pass every CI job that runs on pull requests,
+    instead of the full CI matrix.
 
 Added sections: none. Removed sections: none.
 
 Propagation status:
-  ✅ AGENTS.md — "Definition of done" and the repository map mention the bundled skills.
-  ✅ CONTRIBUTING.rst — documentation guidance mentions the bundled skills.
-  ✅ .specify/templates/ — no constitution-specific text to keep in sync; no edit needed.
+  - AGENTS.md: updated, the supported versions paragraph states the macOS exception.
+  - CONTRIBUTING.rst: updated, the CI paragraph states the macOS exception.
+  - .specify/templates/: no text about the CI matrix; no edit needed.
 
 Deferred TODOs:
   - TODO(COMMIT_CONVENTION): carried over from v1.1.0, unchanged.
@@ -77,6 +79,10 @@ the fix and passes after it.
 `make pytest` MUST pass on every supported Python version (3.10 through 3.15) and every supported
 platform (Linux, macOS, Windows). Windows is a first-class target, not best-effort: code MUST NOT
 assume POSIX path separators, unlimited path lengths, or shell semantics.
+
+CI runs every supported Python version on every supported platform for each push to `main` or
+`develop` and for each tag. A pull request runs the same jobs, except that macOS is tested only on
+the oldest and newest supported Python versions, because GitHub has few macOS runners.
 
 Functionality that is inherently platform-specific SHOULD NOT live in the core at all — it belongs
 out of tree as a plugin (Principle II). Where a change genuinely cannot be exercised on a platform,
@@ -172,7 +178,8 @@ Bug reports MUST include reproduction steps; an unreproducible bug cannot be fix
 regression-tested, and reproduction is the contributor's responsibility to supply.
 
 Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `style:`).
-Every pull request MUST pass the full CI matrix and receive maintainer review before merge.
+Every pull request MUST pass all the CI jobs that run on pull requests (Principle IV) and receive
+maintainer review before merge.
 
 For work planned through Spec Kit, the `.specify/` workflow (specify → plan → tasks → implement)
 produces artifacts under `specs/`, and the Constitution Check in `plan-template.md` MUST be
@@ -199,4 +206,4 @@ principles above. Any deliberate deviation MUST be recorded in the pull request 
 justification and, when it affects design, in the Complexity Tracking table of the feature's
 `plan.md`.
 
-**Version**: 1.2.0 | **Ratified**: 2026-08-22 | **Last Amended**: 2026-12-13
+**Version**: 1.3.0 | **Ratified**: 2026-08-22 | **Last Amended**: 2026-12-22
