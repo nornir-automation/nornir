@@ -1,6 +1,16 @@
 ---
 name: test nornir
-on: [push,pull_request]
+on:
+  push:
+    branches: [main, develop]
+    tags: ["**"]
+  pull_request:
+
+# A new run for a pull request cancels the previous one. Each push to main or develop, and
+# each tag, gets its own group, so those runs are never cancelled.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
 
 jobs:
   linters:
