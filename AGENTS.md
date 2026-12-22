@@ -65,7 +65,8 @@ docs/upgrading/       major-version upgrade guides
 | `make docker-tests` | Runs the whole suite in the CI Linux image. |
 
 Supported Python is 3.10 through 3.15, on Linux, macOS, and Windows. All three platforms are
-first-class in CI.
+first-class in CI. Pull requests test macOS on 3.10 and 3.15 only; pushes to `main` or `develop`
+and tags test every version on every platform.
 
 ## Conventions that actually bite
 
