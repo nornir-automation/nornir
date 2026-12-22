@@ -9,7 +9,9 @@ Unreleased
   points can declare the mode with a ``.sync`` or ``.async`` suffix.
   ``Registration.kind`` is now an ``OperationKind`` enum member. Registry lookup and
   removal accept a ``kind`` filter. Lookup without a filter raises
-  ``OperationAmbiguousRegistrationError`` when both kinds are registered (#1089)
+  ``OperationAmbiguousRegistrationError`` when both kinds are registered.
+  ``OperationNotRegisteredError`` and ``OperationAlreadyRegisteredError`` name the kind
+  in their message and in a new ``kind`` attribute (#1089)
 
 - Fixed, relative to 3.7.0b1 (#1142):
 

@@ -512,7 +512,11 @@ class OperationRegistry:
                 return existing
             if not replace:
                 raise OperationAlreadyRegisteredError(
-                    key[0], ".".join(key[:3]), str(existing.source), str(registration.source)
+                    key[0],
+                    ".".join(key[:3]),
+                    str(existing.source),
+                    str(registration.source),
+                    key[3].value,
                 )
         cls._registrations[key] = registration
         return registration
@@ -586,7 +590,11 @@ class OperationRegistry:
             registration = selected.registration
         if registration is None:
             raise OperationNotRegisteredError(
-                operation, platform, connection, cls._keys_of(operation)
+                operation,
+                platform,
+                connection,
+                cls._keys_of(operation),
+                kind=None if selected_kind is None else selected_kind.value,
             )
         return registration
 
@@ -1230,8 +1238,11 @@ class _OperationTask(Task):
         operation = self.operation.name
         platform = host.get_connection_parameters(self.connection).platform
         self._platform = platform
+        kind = OperationKind.ASYNC if asynchronous else OperationKind.SYNC
         if platform is None:
-            raise OperationNotRegisteredError(operation, None, self.connection, host_name=host.name)
+            raise OperationNotRegisteredError(
+                operation, None, self.connection, host_name=host.name, kind=kind.value
+            )
         sync, async_ = OperationRegistry._snapshot(operation, platform, self.connection)
         selected, opposite = (async_, sync) if asynchronous else (sync, async_)
         if selected.failure is not None:
@@ -1248,6 +1259,7 @@ class _OperationTask(Task):
                 self.connection,
                 OperationRegistry._keys_of(operation),
                 host.name,
+                kind.value,
             )
         task = opposite.registration.task
         self._selected_task_name = str(_source_of(task))

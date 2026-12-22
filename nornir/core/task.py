@@ -714,8 +714,8 @@ class Task:
     ) -> MultiResult:
         """Run an Operation from within a task, for the host of this task.
 
-        The host runs the task registered for the Operation, the platform of the
-        connection and the connection, as with :meth:`nornir.core.Nornir.run_operation`.
+        The host runs the synchronous task registered for the Operation, the platform of
+        the connection and the connection, as with :meth:`nornir.core.Nornir.run_operation`.
         For instance, one task can implement a full configuration change for every
         platform from the Operations of its steps::
 
@@ -746,8 +746,8 @@ class Task:
                 inherited or configured
             nornir.core.exceptions.OperationInputError: the input is invalid
             nornir.core.exceptions.NornirSubTaskError: the subtask failed, for example
-                because no task is registered for the platform of the host, the
-                registered task is asynchronous, or it returned another type than the
+                because no task is registered for the platform of the host, only an
+                asynchronous task is registered, or it returned another type than the
                 output model
             nornir.core.exceptions.TaskInterruptedError: the host's run was cancelled or
                 passed a deadline while the subtask ran
@@ -794,8 +794,8 @@ class Task:
     ) -> MultiResult:
         """Run an Operation from within an asynchronous task, for the host of this task.
 
-        The arguments and the selection of the task are those of :meth:`run_operation`;
-        the registered task must be asynchronous.
+        The arguments are those of :meth:`run_operation`; the host runs the asynchronous
+        task registered for it.
 
         Returns:
             :obj:`nornir.core.task.MultiResult`: Results of the subtask and its own
@@ -810,8 +810,8 @@ class Task:
                 inherited or configured
             nornir.core.exceptions.OperationInputError: the input is invalid
             nornir.core.exceptions.NornirSubTaskError: the subtask failed, for example
-                because no task is registered for the platform of the host, the
-                registered task is synchronous, or it returned another type than the
+                because no task is registered for the platform of the host, only a
+                synchronous task is registered, or it returned another type than the
                 output model
             nornir.core.exceptions.TaskInterruptedError: the host's run was cancelled or
                 passed a deadline while the subtask ran

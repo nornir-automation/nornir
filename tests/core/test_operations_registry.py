@@ -20,7 +20,13 @@ from nornir.core.exceptions import (
     OperationEntryPointError,
     OperationNotRegisteredError,
 )
-from nornir.core.operations import Operation, OperationKind, OperationRegistry, RegistrationSource
+from nornir.core.operations import (
+    OPERATION_TASKS_GROUP,
+    Operation,
+    OperationKind,
+    OperationRegistry,
+    RegistrationSource,
+)
 from nornir.plugins.runners import SerialRunner
 from tests.core.operations_helpers import (
     DualModeTasks,
@@ -128,9 +134,10 @@ def test_a_different_task_for_a_taken_key_raises_with_both_sources() -> None:
         )
 
     assert str(info.value) == (
-        "cannot register tests.core.test_operations_registry.other_ios_get_config for "
-        "get_config.ios.napalm: tests.core.operations_helpers.ios_get_config already "
-        "registered it. Pass replace=True to override."
+        "cannot register tests.core.test_operations_registry.other_ios_get_config as "
+        "the sync task for get_config.ios.napalm: "
+        "tests.core.operations_helpers.ios_get_config already registered it. "
+        "Pass replace=True with the sync task to use instead."
     )
 
 
@@ -157,8 +164,11 @@ def test_local_registrations_share_a_key_across_both_interfaces(async_first: boo
         missing_kind = OperationKind.ASYNC
 
     assert OperationRegistry.get(*key, kind=None) is first
-    with pytest.raises(OperationNotRegisteredError):
+    with pytest.raises(
+        OperationNotRegisteredError, match=f"^no {missing_kind} task registered"
+    ) as missing:
         OperationRegistry.get(*key, kind=missing_kind)
+    assert missing.value.kind == missing_kind
     if async_first:
         asynchronous, synchronous = first, register_sync()
     else:
@@ -602,33 +612,34 @@ def test_local_task_supplements_a_legacy_provider(
     assert OperationRegistry.get(*TASK_KEY, kind=local.kind) is local
 
 
-def test_explicit_and_legacy_duplicates_conflict_only_for_the_inferred_kind(site: Path) -> None:
-    make_distribution(
-        site,
-        "ops_explicit_pair",
-        "ops_explicit_pair",
-        TASK_ALIASES,
-        {
-            "nornir.plugins.operation_tasks": {
-                f"{TASK_ENTRY_POINT}.sync": "ops_explicit_pair:ios_get_config",
-                f"{TASK_ENTRY_POINT}.async": "ops_explicit_pair:aios_get_config",
-            }
-        },
+@pytest.mark.parametrize("legacy_first", [True, False])
+def test_explicit_and_legacy_duplicates_conflict_only_for_the_inferred_kind(
+    monkeypatch: pytest.MonkeyPatch, legacy_first: bool
+) -> None:
+    # The entry points are listed here because the discovery order of installed
+    # distributions depends on the file system.
+    explicit = [
+        (f"{TASK_ENTRY_POINT}.sync", "ios_get_config"),
+        (f"{TASK_ENTRY_POINT}.async", "aios_get_config"),
+    ]
+    legacy = [(TASK_ENTRY_POINT, "aeos_get_config")]
+    declarations = importlib.metadata.EntryPoints(
+        importlib.metadata.EntryPoint(
+            name=name,
+            value=f"tests.core.operations_helpers:{target}",
+            group=OPERATION_TASKS_GROUP,
+        )
+        for name, target in (legacy + explicit if legacy_first else explicit + legacy)
     )
-    make_distribution(
-        site,
-        "ops_legacy_duplicate",
-        "ops_legacy_duplicate",
-        "async def duplicate(task, params):\n    return None\n",
-        {"nornir.plugins.operation_tasks": {TASK_ENTRY_POINT: "ops_legacy_duplicate:duplicate"}},
-    )
+    monkeypatch.setattr(importlib.metadata, "entry_points", declarations.select)
     start_loading()
 
     assert OperationRegistry.get(*TASK_KEY, kind="sync").task is ios_get_config
-    with pytest.raises(OperationAlreadyRegisteredError) as info:
+    with pytest.raises(OperationAlreadyRegisteredError, match="as the async task") as info:
         OperationRegistry.get(*TASK_KEY, kind="async")
-    assert "ops_explicit_pair" in str(info.value)
-    assert "ops_legacy_duplicate" in str(info.value)
+    assert info.value.kind == "async"
+    assert f"(entry point '{TASK_ENTRY_POINT}')" in str(info.value)
+    assert f"(entry point '{TASK_ENTRY_POINT}.async')" in str(info.value)
     with pytest.raises(OperationAlreadyRegisteredError):
         OperationRegistry.get(*TASK_KEY)
     with pytest.raises(OperationAlreadyRegisteredError):

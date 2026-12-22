@@ -981,12 +981,13 @@ class Nornir:
     ) -> RunStream[Any]:
         """Run an Operation over the hosts and iterate over its events as they happen.
 
-        Each host runs the task registered for the Operation, the platform and the
-        connection, and its result holds an instance of the Operation's output model. The
-        platform is the one the inventory sets for the connection, or the host's platform
-        when the connection sets none. A
-        host for which no task is registered, or whose task returns another type, fails
-        on its own; the other hosts continue. The stream behaves as the one of
+        Each host runs the synchronous task registered for the Operation, the platform and
+        the connection, and its result holds an instance of the Operation's output model.
+        The platform is the one the inventory sets for the connection, or the host's
+        platform when the connection sets none. A host for which no task is registered, or
+        whose task returns another type, fails on its own; the other hosts continue. A
+        host with only an asynchronous task fails with
+        :class:`~nornir.core.exceptions.AsyncTaskOnSyncRunError`. The stream behaves as the one of
         :meth:`stream`, so it works on ``SerialRunner`` too.
 
         Arguments:
@@ -1138,8 +1139,8 @@ class Nornir:
         """Run an Operation on the caller's event loop and iterate over its events.
 
         The asynchronous counterpart of :meth:`run_operation`, used as :meth:`astream`
-        is: with ``async for``, from inside a coroutine. Each host's task must be an
-        ``async def``; a host whose task is synchronous fails with
+        is: with ``async for``, from inside a coroutine. Each host runs its
+        registered asynchronous task; a host with only a synchronous task fails with
         :class:`~nornir.core.exceptions.SyncTaskOnAsyncRunError`. A ``params`` callable
         may be an ``async def``; it is awaited for each host.
 
@@ -1212,8 +1213,8 @@ class Nornir:
         """Start running an Operation on the caller's event loop and return at once.
 
         The asynchronous counterpart of :meth:`submit_operation`, with the rules of
-        :meth:`asubmit`. Each host's task must be an ``async def``, and a ``params``
-        callable may be an ``async def``.
+        :meth:`asubmit`. Each host runs its registered asynchronous task, and a
+        ``params`` callable may be an ``async def``.
 
         Returns:
             :obj:`nornir.core.run.AsyncRunHandle`: The handle of the run.

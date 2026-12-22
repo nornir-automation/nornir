@@ -33,9 +33,10 @@ Use exceptions from `nornir.core.exceptions`. Introduce
 lookup of two healthy tasks. Name the Operation, platform and connection and suggest
 both `kind="sync"` and `kind="async"`. Explicit lookup never raises ambiguity.
 
-A missing requested registration raises OperationNotRegisteredError. Preserve
-deduplicated platform.connection suggestions. Conflicts raise
-OperationAlreadyRegisteredError naming both sources. Package failures follow the
+A missing requested registration raises OperationNotRegisteredError. Name
+the requested kind and preserve deduplicated platform.connection suggestions, which
+cover both kinds. Conflicts raise OperationAlreadyRegisteredError naming the kind and
+both sources. Package failures follow the
 [package contract](entry-points.md).
 
 Execution supplies its mode internally. Preserve the [eight dispatch outcomes](../spec.md#functional-requirements)

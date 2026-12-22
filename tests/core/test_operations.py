@@ -12,6 +12,7 @@ import pytest
 from nornir.core.exceptions import (
     AsyncTaskOnSyncRunError,
     OperationAlreadyRegisteredError,
+    OperationAmbiguousRegistrationError,
     OperationConnectionNotSetError,
     OperationContractNotFoundError,
     OperationEntryPointError,
@@ -232,13 +233,14 @@ def test_host_with_unregistered_platform_or_no_platform_fails_alone(
     assert panos.platform == "panos"
     assert panos.host_name == "fw1"
     assert str(panos) == (
-        "no task registered for operation 'get_config' on platform 'panos' with connection "
-        "'napalm' (host 'fw1'). Registered for 'get_config': eos.napalm, ios.napalm, "
-        "junos.napalm."
+        "no sync task registered for operation 'get_config' on platform 'panos' with connection "
+        "'napalm' (host 'fw1'). Registered for 'get_config', sync or async: eos.napalm, "
+        "ios.napalm, junos.napalm."
     )
     no_platform = found["x1"]
     assert isinstance(no_platform, OperationNotRegisteredError)
     assert no_platform.platform is None
+    assert no_platform.kind == "sync"
     assert str(no_platform) == (
         "host 'x1' has no platform, so no task can be selected for operation 'get_config'."
     )
@@ -445,7 +447,9 @@ def test_operation_errors_pickle() -> None:
         OperationOutputError("op", "t", "dict", "Out", "r1"),
         OperationNotRegisteredError("op", "ios", "napalm", ("eos.napalm",), "r1"),
         OperationNotRegisteredError("op", None, "napalm", host_name="r1"),
-        OperationAlreadyRegisteredError("op", "op.ios.napalm", "a", "b"),
+        OperationNotRegisteredError("op", "ios", "napalm", kind="async"),
+        OperationAmbiguousRegistrationError("op", "ios", "napalm"),
+        OperationAlreadyRegisteredError("op", "op.ios.napalm", "a", "b", "sync"),
         OperationAlreadyRegisteredError("op", None, "a", "b"),
         OperationConnectionNotSetError("op"),
         OperationEntryPointError("op", "dist", "op.ios", "bad name"),
@@ -456,6 +460,7 @@ def test_operation_errors_pickle() -> None:
         assert type(copy) is type(error)
         assert str(copy) == str(error)
         assert copy.operation == "op"
+        assert vars(copy) == vars(error)
 
 
 # --- User Story 2: report a change -----------------------------------------------------
@@ -727,6 +732,30 @@ def test_sync_dispatch_is_isolated_from_async_provider_failures(
     for platform in ("eos", "junos"):
         with pytest.raises(async_error):
             OperationRegistry.get(GetConfig.name, platform, "scrapli", kind="async")
+
+
+@pytest.mark.parametrize(
+    "targets", [("eos_get_config", "ios_get_config"), ("ios_get_config", "eos_get_config")]
+)
+def test_sync_run_fails_the_host_when_sync_tasks_conflict(
+    monkeypatch: pytest.MonkeyPatch, targets: tuple[str, str]
+) -> None:
+    declarations = metadata.EntryPoints(
+        metadata.EntryPoint(
+            name="get_config.eos.scrapli.sync",
+            value=f"tests.core.operations_helpers:{target}",
+            group=OPERATION_TASKS_GROUP,
+        )
+        for target in targets
+    )
+    monkeypatch.setattr(metadata, "entry_points", declarations.select)
+    monkeypatch.setattr(OperationRegistry, "_loaded", False)
+    nr = make_nornir(SerialRunner(), {"switch": "eos"}, "scrapli")
+
+    result = nr.run_operation(GetConfig).result()
+
+    assert isinstance(result["switch"].exception, OperationAlreadyRegisteredError)
+    assert nr.data.failed_hosts == {"switch"}
 
 
 def test_the_platform_of_the_connection_selects_the_task() -> None:
