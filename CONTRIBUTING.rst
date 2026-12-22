@@ -44,8 +44,11 @@ Documentation is another great way to help if you don't want to contribute actua
 - Tutorials: Aims to help people learn Nornir with a lot of handholding, the user might not end up with something useful after following the tutorial. The goal is for people to learn how to use Nornir.
 - How-to guides: This sections goal is to help people solve a specific task with Nornir
 - Reference guides: This section describe the Nornir API and plugins. Most of the content in this area is generated from the source code itself.
+- Agent skills: The skills in ``nornir/.agents/skills/`` give coding agents guidance on how to write code with Nornir. They ship inside the ``nornir`` package, so each release carries the skills for its own version.
 
 Contributions to the documentation can be small fixes such as changing sentences to make the text more clear, or it could be new guides.
+
+When a pull request changes behaviour or public API that a skill describes, update that skill in the same pull request. A skill describes only the APIs of the release it ships with. When an API is removed, remove it from every skill that mentions it, and do not recommend a deprecated API in a skill. ``make wheel`` builds the package and fails if a skill is missing from the wheel.
 
 Contributing plugins
 --------------------
