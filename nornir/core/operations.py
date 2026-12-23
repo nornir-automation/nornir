@@ -725,6 +725,7 @@ class OperationRegistry:
         Reads the ``nornir.plugins.operations`` and ``nornir.plugins.operation_tasks``
         entry-point groups once per process. An entry point that cannot be loaded does not
         stop the others: its error is recorded for its key or its Operation name.
+        Operation-name errors are reported before task errors.
 
         Raises:
             nornir.core.exceptions.OperationEntryPointError: an entry point is malformed
@@ -735,7 +736,12 @@ class OperationRegistry:
         """
         cls._load_entry_points()
         with cls._lock:
-            failures = next(iter(cls._failures.values()), None)
+            failures = next(
+                (recorded for scope, recorded in cls._failures.items() if isinstance(scope, str)),
+                None,
+            )
+            if failures is None:
+                failures = next(iter(cls._failures.values()), None)
         if failures:
             failure = _copy_error(failures[0].error)
             raise failure

@@ -1135,6 +1135,35 @@ def test_two_packages_defining_one_operation_name_can_both_be_imported(site: Pat
         OperationRegistry.contract("shared_name")
 
 
+def test_load_reports_operation_name_conflict_before_task_failure(
+    site: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for module in ("ops_first_contract", "ops_second_contract"):
+        (site / f"{module}.py").write_text(textwrap.dedent(SHARED_NAME_CODE), encoding="utf-8")
+    declarations = importlib.metadata.EntryPoints(
+        [
+            importlib.metadata.EntryPoint(
+                name="shared_name.ios.napalm.sync",
+                value="ops_first_contract:missing_task",
+                group=OPERATION_TASKS_GROUP,
+            ),
+            importlib.metadata.EntryPoint(
+                name="shared_name.eos.napalm.sync",
+                value="ops_second_contract:plain_task",
+                group=OPERATION_TASKS_GROUP,
+            ),
+        ]
+    )
+    monkeypatch.setattr(importlib.metadata, "entry_points", declarations.select)
+    start_loading()
+
+    for lookup in (OperationRegistry.load, OperationRegistry.operations):
+        with pytest.raises(
+            OperationAlreadyRegisteredError, match=r"ops_second_contract\.GetConfig"
+        ):
+            lookup()
+
+
 SLOW_CONTRACT_CODE = """
     import time
     from dataclasses import dataclass

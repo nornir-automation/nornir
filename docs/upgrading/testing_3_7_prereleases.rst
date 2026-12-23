@@ -292,7 +292,8 @@ every unprotected kind unless a local task registers with ``replace=True``. That
 replacement clears this unknown-kind failure for the whole platform and connection.
 A failure scoped to one kind leaves the other kind usable.
 Use ``OperationRegistry.load()`` or ``OperationRegistry.operations()`` to check the
-entire registry for discovery errors.
+entire registry for discovery errors. Both report failures for an Operation name, such
+as conflicting Operation classes, before failures for individual tasks.
 
 Follow, stop and time-limit runs with your current runner
 ---------------------------------------------------------
