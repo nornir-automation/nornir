@@ -34,7 +34,7 @@ These cases keep the type `Any`:
 
 - A task annotated with a bare `Result`.
 - A task without a return annotation, with mypy and ty. Pyright and Pylance infer the type from the body of the task.
-- A generator task (annotated with `Generator`, `Iterator` or their async versions).
+- A generator task without a [typed progress annotation](https://nornir.readthedocs.io/en/stable/howto/long_running_tasks.html#Report-progress-from-a-task) such as `ResultWithProgress[T]` or `AsyncResultWithProgress[T]`.
 - The elements of a `MultiResult` after the first one, such as `result["host1"][1]`, because they hold the results of sub-tasks.
 
 Prefer a dataclass or a Pydantic model over a dict for structured results, so that the type checker can check field names.
