@@ -180,6 +180,11 @@ This also clears an import failure from a three-part declaration for the same Op
 platform and connection if discovery could not determine the kind. A three-part
 declaration can still supply a task of the other kind if it loads successfully.
 
+``OperationRegistry.get()`` without a kind returns the sole registration if it has no
+recorded failure, even if discovery failed for the other kind. To inspect that failure,
+look up the failed kind explicitly or call ``OperationRegistry.load()`` to check the
+entire registry.
+
 Processors
 ----------
 

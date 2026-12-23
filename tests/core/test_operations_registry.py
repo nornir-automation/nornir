@@ -648,17 +648,24 @@ def test_explicit_and_legacy_duplicates_conflict_only_for_the_inferred_kind(
         OperationRegistry.load()
 
 
+@pytest.mark.parametrize("broken_kind", [OperationKind.SYNC, OperationKind.ASYNC])
 @pytest.mark.parametrize(
     ("target", "cause"),
     [
-        ("ops_explicit_broken:ios_get_config", None),
+        ("ops_explicit_broken:{task}", None),
         ("ops_explicit_broken:missing", AttributeError),
         ("ops_explicit_missing:task", ModuleNotFoundError),
     ],
 )
 def test_explicit_failures_keep_their_declared_scope_and_cause(
-    site: Path, target: str, cause: type[Exception] | None
+    site: Path, broken_kind: OperationKind, target: str, cause: type[Exception] | None
 ) -> None:
+    working_kind, task = (
+        (OperationKind.ASYNC, aios_get_config)
+        if broken_kind is OperationKind.SYNC
+        else (OperationKind.SYNC, ios_get_config)
+    )
+    broken_entry = f"{TASK_ENTRY_POINT}.{broken_kind}"
     make_distribution(
         site,
         "ops_explicit_broken",
@@ -666,29 +673,29 @@ def test_explicit_failures_keep_their_declared_scope_and_cause(
         TASK_ALIASES,
         {
             "nornir.plugins.operation_tasks": {
-                f"{TASK_ENTRY_POINT}.async": target,
-                f"{TASK_ENTRY_POINT}.sync": "ops_explicit_broken:ios_get_config",
+                broken_entry: target.format(task=task.__name__),
+                f"{TASK_ENTRY_POINT}.{working_kind}": f"ops_explicit_broken:{task.__name__}",
             }
         },
     )
     start_loading()
 
-    assert OperationRegistry.get(*TASK_KEY, kind="sync").task is ios_get_config
+    working = OperationRegistry.get(*TASK_KEY, kind=working_kind)
+    assert working.task is task
+    assert OperationRegistry.get(*TASK_KEY) is working
     with pytest.raises(OperationEntryPointError) as info:
-        OperationRegistry.get(*TASK_KEY, kind="async")
-    assert info.value.entry_point == f"{TASK_ENTRY_POINT}.async"
+        OperationRegistry.get(*TASK_KEY, kind=broken_kind)
+    assert info.value.entry_point == broken_entry
     if cause is None:
         assert info.value.__cause__ is None
         assert "sync" in info.value.reason
         assert "async" in info.value.reason
     else:
         assert isinstance(info.value.__cause__, cause)
-    with pytest.raises(OperationEntryPointError) as unqualified:
-        OperationRegistry.get(*TASK_KEY)
-    assert unqualified.value is not info.value
-    assert unqualified.value.__cause__ is info.value.__cause__
-    with pytest.raises(OperationEntryPointError):
-        OperationRegistry.operations()
+    with pytest.raises(OperationEntryPointError) as global_error:
+        OperationRegistry.load()
+    assert global_error.value is not info.value
+    assert global_error.value.__cause__ is info.value.__cause__
 
 
 def test_unqualified_get_prefers_sync_failure_over_async_failure(site: Path) -> None:
@@ -817,8 +824,9 @@ def test_equal_override_protects_its_kind_and_clears_its_failure(
         is sync
     )
     assert OperationRegistry.get(*TASK_KEY, kind="sync") is sync
+    assert OperationRegistry.get(*TASK_KEY) is sync
     with pytest.raises(OperationEntryPointError, match="missing_async"):
-        OperationRegistry.get(*TASK_KEY)
+        OperationRegistry.get(*TASK_KEY, kind="async")
     OperationRegistry.deregister(
         operation=GetConfig.name, platform="ios", connection="napalm", kind="async"
     )

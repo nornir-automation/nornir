@@ -268,9 +268,11 @@ host, close any open connection from the previous mode first.
 ``OperationRegistry.deregister(..., kind=...)`` accept ``"sync"``, ``"async"``,
 ``OperationKind.SYNC`` or ``OperationKind.ASYNC``. Import ``OperationKind`` from
 ``nornir.core.operations``. ``Registration.kind`` is now typed as ``OperationKind``.
-Its members compare and format as strings. When both tasks are registered, lookup
-without a kind raises ``OperationAmbiguousRegistrationError``. Removal without a kind
-clears both tasks.
+Its members compare and format as strings. When both tasks are registered and neither
+kind has a recorded failure, lookup without a kind raises
+``OperationAmbiguousRegistrationError``. When only one task is registered and its kind
+has no recorded failure, lookup without a kind returns it even if discovery failed for
+the other kind. Removal without a kind clears both tasks.
 
 In the ``nornir.plugins.operation_tasks`` entry-point group, the three-part name
 ``<operation>.<platform>.<connection>`` infers the kind. The four-part name

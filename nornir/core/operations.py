@@ -588,6 +588,9 @@ class OperationRegistry:
     ) -> Registration:
         """Return the requested kind of task, or the sole task when no kind is given.
 
+        A lookup without a kind checks only the registered kind's failure when exactly
+        one kind is registered. It checks both kinds when both or neither is registered.
+
         Returns:
             The registration.
 
@@ -596,7 +599,8 @@ class OperationRegistry:
             nornir.core.exceptions.OperationError: a problem is recorded for the
                 Operation name or an applicable kind
             nornir.core.exceptions.OperationAmbiguousRegistrationError: both kinds are
-                registered and ``kind`` was omitted or set to ``None``
+                registered without recorded failures and ``kind`` was omitted or set
+                to ``None``
             nornir.core.exceptions.OperationNotRegisteredError: no task is registered for
                 the requested kind, or neither kind is registered when no kind is given
 
@@ -604,13 +608,18 @@ class OperationRegistry:
         selected_kind = _normalize_kind(kind)
         sync, async_ = cls._snapshot(operation, platform, connection)
         if selected_kind is None:
+            if sync.registration is not None and async_.registration is None:
+                selected_kind = OperationKind.SYNC
+            elif async_.registration is not None and sync.registration is None:
+                selected_kind = OperationKind.ASYNC
+        if selected_kind is None:
             failure = sync.failure or async_.failure
             if failure is not None:
                 error = _copy_error(failure)
                 raise error
             if sync.registration is not None and async_.registration is not None:
                 raise OperationAmbiguousRegistrationError(operation, platform, connection)
-            registration = sync.registration or async_.registration
+            registration = None
         else:
             selected = sync if selected_kind is OperationKind.SYNC else async_
             if selected.failure is not None:

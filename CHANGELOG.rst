@@ -16,6 +16,8 @@ Unreleased
 - ``OperationRegistry.register(..., replace=True)`` clears import failures from
   three-part Operation task entry points for the same Operation, platform and connection
   when discovery could not determine the kind (#1143).
+- ``OperationRegistry.get()`` without a kind returns the sole registration when it has
+  no recorded failure, even if discovery failed for the other kind (#1143).
 
 - Fixed, relative to 3.7.0b1 (#1142):
 
