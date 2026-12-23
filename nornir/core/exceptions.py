@@ -646,7 +646,10 @@ class OperationOutputError(OperationError):
 class OperationNotRegisteredError(OperationError):
     """Raised when no task is registered for an Operation, a platform and a connection.
 
-    For a host with no platform, ``platform`` is ``None`` and the message says so.
+    ``kind`` is the kind of task that was requested, ``sync`` or ``async``, or ``None``
+    when a lookup accepts either. ``registered`` lists the available tasks in
+    ``platform.connection (kind)`` format. For a host with no platform, ``platform`` is
+    ``None`` and the message says so.
     """
 
     connection: str
@@ -658,7 +661,9 @@ class OperationNotRegisteredError(OperationError):
         connection: str,
         registered: tuple[str, ...] = (),
         host_name: str | None = None,
+        kind: str | None = None,
     ) -> None:
+        self.kind = kind
         self.platform = platform
         self.connection = connection
         self.registered = tuple(registered)
@@ -673,10 +678,28 @@ class OperationNotRegisteredError(OperationError):
             known = ", ".join(self.registered) if self.registered else "none"
             where = f" (host {host_name!r})" if host_name is not None else ""
             message = (
-                f"no task registered for operation {operation!r} on platform {platform!r} "
-                f"with connection {connection!r}{where}. Registered for {operation!r}: {known}."
+                f"no {f'{kind} task' if kind else 'task'} registered for operation {operation!r} "
+                f"on platform {platform!r} with connection {connection!r}{where}. "
+                f"Registered for {operation!r}, sync or async: {known}."
             )
         super().__init__(operation, message)
+
+
+class OperationAmbiguousRegistrationError(OperationError):
+    """Raised when a lookup without a kind finds both a sync and an async task."""
+
+    platform: str
+    connection: str
+
+    def __init__(self, operation: str, platform: str, connection: str) -> None:
+        self.platform = platform
+        self.connection = connection
+        super().__init__(
+            operation,
+            f"both sync and async tasks are registered for operation {operation!r} "
+            f"on platform {platform!r} with connection {connection!r}. "
+            'Pass kind="sync" or kind="async" to select a task.',
+        )
 
 
 class OperationAlreadyRegisteredError(OperationError):
@@ -687,10 +710,14 @@ class OperationAlreadyRegisteredError(OperationError):
         key: ``<operation>.<platform>.<connection>`` for a task, ``None`` for a contract
         existing: Source of the registration already in place
         new: Source of the rejected registration
+        kind: ``sync`` or ``async`` for a task, ``None`` for a contract
 
     """
 
-    def __init__(self, operation: str, key: str | None, existing: str, new: str) -> None:
+    def __init__(
+        self, operation: str, key: str | None, existing: str, new: str, kind: str | None = None
+    ) -> None:
+        self.kind = kind
         self.key = key
         self.existing = existing
         self.new = new
@@ -700,9 +727,10 @@ class OperationAlreadyRegisteredError(OperationError):
                 f"cannot define {new}."
             )
         else:
+            task = f"{kind} task" if kind else "task"
             message = (
-                f"cannot register {new} for {key}: {existing} already registered it. "
-                "Pass replace=True to override."
+                f"cannot register {new} as the {task} for {key}: {existing} already "
+                f"registered it. Pass replace=True with the {task} to use instead."
             )
         super().__init__(operation, message)
 

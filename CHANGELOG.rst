@@ -4,6 +4,25 @@ Changelog
 Unreleased
 ----------
 
+- Operations can register one synchronous and one asynchronous task for the same
+  platform and connection. Runs select the task by execution mode. Package entry
+  points can declare the mode with a ``.sync`` or ``.async`` suffix.
+  ``Registration.kind`` is now an ``OperationKind`` enum member. Registry lookup and
+  removal accept a ``kind`` filter. Lookup without a filter raises
+  ``OperationAmbiguousRegistrationError`` when both kinds are registered.
+  ``OperationNotRegisteredError`` and ``OperationAlreadyRegisteredError`` name the kind
+  in their message and in a new ``kind`` attribute (#1089)
+
+- ``OperationRegistry.register(..., replace=True)`` clears import failures from
+  three-part Operation task entry points for the same Operation, platform and connection
+  when discovery could not determine the kind (#1143).
+- ``OperationRegistry.get()`` without a kind returns the sole registration when it has
+  no recorded failure, even if discovery failed for the other kind (#1143).
+- ``OperationRegistry.load()`` and ``OperationRegistry.operations()`` report failures
+  for an Operation name before failures for individual tasks (#1143).
+- ``OperationNotRegisteredError`` labels each available task with its execution kind
+  (#1143).
+
 - Fixed, relative to 3.7.0b1 (#1142):
 
   - ``OperationOutputError.task_name`` holds the module and the qualified name of the

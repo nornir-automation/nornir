@@ -13,7 +13,7 @@ from typing_extensions import assert_type
 from nornir.core import Nornir
 from nornir.core.exceptions import OperationNotRegisteredError, OperationOutputError
 from nornir.core.inventory import Host
-from nornir.core.operations import Registration
+from nornir.core.operations import OperationKind, OperationRegistry, Registration
 from nornir.core.run import AsyncRunHandle, AsyncRunStream, RunHandle, RunStream
 from nornir.core.task import (
     AsyncResultWithProgress,
@@ -119,15 +119,35 @@ async def aprogress_task(
 
 
 def typed_registration() -> None:
-    assert_type(
-        GetConfig.register(platform="ios", connection="napalm", task=ios_get_config),
-        Registration,
+    sync_registration = GetConfig.register(platform="ios", connection="napalm", task=ios_get_config)
+    async_registration = GetConfig.register(
+        platform="ios", connection="napalm", task=aios_get_config
     )
-    GetConfig.register(platform="ios", connection="napalm", task=aios_get_config)
+    assert_type(sync_registration, Registration)
+    assert_type(sync_registration.kind, OperationKind)
+    assert_type(async_registration.kind, OperationKind)
     GetConfig.register(platform="ios", connection="napalm", task=result_task)
     GetConfig.register(platform="ios", connection="napalm", task=progress_task)
     GetConfig.register(platform="ios", connection="napalm", task=aprogress_task)
     GetConfig.register(platform="ios", connection="napalm", task=implementation)
+
+
+def typed_kind_filters(nr: Nornir) -> None:
+    key = ("get_config", "ios", "napalm")
+    assert_type(OperationRegistry.get(*key, kind=OperationKind.SYNC), Registration)
+    assert_type(OperationRegistry.get(*key, kind="async").kind, OperationKind)
+    assert_type(OperationRegistry.get(*key, kind=None), Registration)
+    assert_type(nr.run_operation(GetConfig), RunStream[GetConfigOutput])
+    assert_type(nr.arun_operation(GetConfig), AsyncRunStream[GetConfigOutput])
+    OperationRegistry.deregister(
+        operation="get_config", platform="ios", connection="napalm", kind=OperationKind.SYNC
+    )
+    OperationRegistry.deregister(
+        operation="get_config", platform="ios", connection="napalm", kind="async"
+    )
+    OperationRegistry.deregister(
+        operation="get_config", platform="ios", connection="napalm", kind=None
+    )
 
 
 def typed_subtask(task: Task) -> None:

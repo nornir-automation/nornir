@@ -2,10 +2,11 @@
 
 An Operation is a contract: a subclass of :class:`Operation` with a ``name``, an input
 model and an output model. Implementations are plain tasks, registered for one
-``(operation, platform, connection)`` key with :meth:`OperationRegistry.register` or
+``(operation, platform, connection, kind)`` key with :meth:`OperationRegistry.register` or
 through the ``nornir.plugins.operation_tasks`` entry-point group. Run an Operation with
 :meth:`nornir.core.Nornir.run_operation`; each host runs the task registered for the
-platform of the connection and returns a result typed with the output model.
+platform of the connection and the kind of the run, and returns a result typed with the
+output model.
 
 .. rubric:: Design notes
 
@@ -18,17 +19,17 @@ platform of the connection and returns a result typed with the output model.
 - The task is selected when the host starts, not before the run. A host whose
   selection fails is then recorded as any failed host, and needs no second recording
   path.
-- The kind of a task, synchronous or asynchronous, is known only once the task is
-  selected, so it is checked for each host. Raising before the run when one host has a
-  task of the wrong kind was rejected: the other hosts can still run.
+- The kind of the run, synchronous or asynchronous, selects the task of each host. A
+  host that has only a task of the other kind fails when it starts. Raising before the
+  run was rejected: the other hosts can still run.
 - One input given for the whole run is built once and shared by every host. It is not
   copied for each host, because a model is not required to support copying.
 - The output is checked with ``isinstance()``. Validating it again with
   ``model_validate`` was rejected: it would convert a value of the wrong type and hide a
   mistake in the task.
 - :class:`OperationRegistry` is its own class, not a
-  :class:`~nornir.core.plugins.register.PluginRegister`: the key is the triple
-  ``(operation, platform, connection)``, each registration records where it came from,
+  :class:`~nornir.core.plugins.register.PluginRegister`: the key is
+  ``(operation, platform, connection, kind)``, each registration records where it came from,
   and ``PluginRegister`` has no ``replace`` rule.
 - The entry points are loaded the first time the registry is read, not in
   ``InitNornir``. Loading imports every installed implementation module, so a package
@@ -57,6 +58,7 @@ import sys
 import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Mapping
 from dataclasses import dataclass
+from enum import Enum
 from typing import (
     TYPE_CHECKING,
     Any,
@@ -73,6 +75,7 @@ from typing import (
 from nornir.core.exceptions import (
     AsyncTaskOnSyncRunError,
     OperationAlreadyRegisteredError,
+    OperationAmbiguousRegistrationError,
     OperationConnectionNotSetError,
     OperationContractNotFoundError,
     OperationEntryPointError,
@@ -126,7 +129,7 @@ OPERATIONS_GROUP = "nornir.plugins.operations"
 """Entry-point group of Operation classes; the entry-point name is the Operation name."""
 
 OPERATION_TASKS_GROUP = "nornir.plugins.operation_tasks"
-"""Entry-point group of implementations, named ``<operation>.<platform>.<connection>``."""
+"""Entry-point group of implementations, named ``<operation>.<platform>.<connection>[.<kind>]``."""
 
 
 class Operation(Generic[InT, OutT]):
@@ -228,7 +231,9 @@ class Operation(Generic[InT, OutT]):
                 inventory, or the host's ``platform``
             connection: Name of the connection the task uses
             task: The task, or its ``async def`` form
-            replace: Replace a different task already registered for the key
+            replace: Override the task or package failure for the inferred kind. Also
+                clear failures recorded before the kind of an unsuffixed entry point
+                could be determined.
 
         Returns:
             The registration.
@@ -299,9 +304,34 @@ class RegistrationSource:
         return f"{self.module}.{self.qualname}"
 
 
+class OperationKind(str, Enum):
+    """The execution mode of a registered Operation task."""
+
+    SYNC = "sync"
+    ASYNC = "async"
+
+    def __str__(self) -> str:
+        return self.value
+
+    def __format__(self, format_spec: str) -> str:
+        return format(self.value, format_spec)
+
+
+def _normalize_kind(kind: OperationKind | str | None) -> OperationKind | None:
+    return None if kind is None else OperationKind(kind)
+
+
+def _task_kind(task: Callable[..., Any]) -> OperationKind:
+    return OperationKind.ASYNC if _is_async_task(task) else OperationKind.SYNC
+
+
+_TaskKey: TypeAlias = tuple[str, str, str]
+_RegistrationKey: TypeAlias = tuple[str, str, str, OperationKind]
+
+
 @dataclass(frozen=True)
 class Registration:
-    """One task registered for one ``(operation, platform, connection)`` key.
+    """One task registered for one ``(operation, platform, connection, kind)`` key.
 
     Arguments:
         operation: Name of the Operation
@@ -318,8 +348,26 @@ class Registration:
     platform: str
     connection: str
     task: Callable[..., Any]
-    kind: Literal["sync", "async"]
+    kind: OperationKind
     source: RegistrationSource
+
+
+@dataclass(frozen=True)
+class _RegistrationState:
+    registration: Registration | None
+    failure: OperationError | None
+
+    def resolve(self) -> Registration | None:
+        if self.failure is not None:
+            error = _copy_error(self.failure)
+            raise error
+        return self.registration
+
+
+@dataclass(frozen=True)
+class _RecordedFailure:
+    error: OperationError
+    unknown_kind: bool = False
 
 
 @dataclass(frozen=True)
@@ -332,7 +380,7 @@ class OperationInfo:
             but no class defines it
         input_model: The input model, or ``None`` without a class
         output_model: The output model, or ``None`` without a class
-        implementations: The registered tasks, sorted by platform and connection
+        implementations: The registered tasks, sorted by platform, connection and kind
 
     """
 
@@ -387,24 +435,24 @@ class OperationRegistry:
     read, not when Nornir is initialized. A problem is recorded and raised when it is
     looked up, so a broken package affects only what it provides:
 
-    - an implementation that cannot be loaded is recorded for its key, and fails only the
-      hosts of its platform;
+    - an implementation that cannot be loaded is recorded for the affected keys, scoped
+      by platform, connection and execution kind;
     - a contract that cannot be loaded, an implementation with a malformed name, or two
       classes with the same name is recorded for the Operation name.
 
-    ``register(replace=True)`` and ``deregister()`` do not load the entry points. They mark
-    the key, and the entry points skip a marked key when they are loaded. Every method is
-    safe to call from any thread.
+    ``register(replace=True)`` and ``deregister()`` protect the affected keys from entry
+    points without loading them. Discovery skips a legacy entry point before import
+    when both kinds are protected. Every method is safe to call from any thread.
     """
 
     _contracts: ClassVar[dict[str, type[Operation[Any, Any]]]] = {}
-    _registrations: ClassVar[dict[tuple[str, str, str], Registration]] = {}
-    # The problems found for each Operation name, raised when the name is looked up.
-    _failures: ClassVar[dict[str, list[OperationError]]] = {}
-    # The problems found for each implementation key, raised when the key is looked up.
-    _task_failures: ClassVar[dict[tuple[str, str, str], list[OperationError]]] = {}
+    _registrations: ClassVar[dict[_RegistrationKey, Registration]] = {}
+    # Failures in discovery order, scoped to an Operation name or an implementation key.
+    _failures: ClassVar[dict[str | _RegistrationKey, list[_RecordedFailure]]] = {}
     # Keys set by register(replace=True) or deregister(): the entry points skip them.
-    _overridden: ClassVar[set[tuple[str, str, str]]] = set()
+    _overridden: ClassVar[set[_RegistrationKey]] = set()
+    # Replacements also suppress failures from entry points whose kind could not be determined.
+    _replaced: ClassVar[set[_TaskKey]] = set()
     _loaded: ClassVar[bool] = False
     # The thread that imports the entry points, so a lookup made by an imported module
     # does not import them a second time.
@@ -428,10 +476,13 @@ class OperationRegistry:
     ) -> Registration:
         """Register ``task`` as the implementation of ``operation`` for a platform.
 
-        Registering the same task again for the same key does nothing. The Operation class
-        does not have to be defined yet. The entry points are not loaded, so a module can
-        call this while it is imported. With ``replace``, the task is used even when an
-        installed distribution declares the key, or failed to load it.
+        The task's execution kind is inferred from the callable. Registering an equal
+        task for the same key returns the existing registration. The Operation class
+        does not have to be defined yet. The entry points are not loaded, so a module
+        can call this while it is imported. With ``replace``, the key is protected even
+        if the registration is reused, and recorded failures for that key are cleared.
+        If an unsuffixed entry point failed before its kind could be determined, its
+        failure is cleared for both kinds. Discovery can still load a task of the other kind.
 
         Arguments:
             operation: Name of the Operation
@@ -440,7 +491,8 @@ class OperationRegistry:
             connection: Name of the connection the task uses
             task: The task: ``def task(task: Task, params: In) -> Out | Result[Out]``, or
                 its ``async def`` form
-            replace: Replace a different task already registered for the key
+            replace: Override the task or package failure for the inferred kind, and
+                clear failures from entry points whose kind could not be determined
 
         Returns:
             The registration.
@@ -452,18 +504,6 @@ class OperationRegistry:
                 point that is loaded later is raised when the key is looked up.
 
         """
-        return cls._register(operation, platform, connection, task, _source_of(task), replace)
-
-    @classmethod
-    def _register(
-        cls,
-        operation: str,
-        platform: str,
-        connection: str,
-        task: Callable[..., Any],
-        source: RegistrationSource,
-        replace: bool,
-    ) -> Registration:
         for field, value in (
             ("operation", operation),
             ("platform", platform),
@@ -472,72 +512,157 @@ class OperationRegistry:
             if not value or not isinstance(value, str):
                 msg = f"{field} must be a non-empty string, got {value!r}"
                 raise ValueError(msg)
-        key = (operation, platform, connection)
-        registration = Registration(
-            operation=operation,
-            platform=platform,
-            connection=connection,
-            task=task,
-            kind="async" if _is_async_task(task) else "sync",
-            source=source,
-        )
+        kind = _task_kind(task)
+        key = (operation, platform, connection, kind)
+        registration = Registration(operation, platform, connection, task, kind, _source_of(task))
         with cls._lock:
-            existing = cls._registrations.get(key)
-            # Equality, not identity: each access to a bound method creates a new object.
-            if existing is not None and existing.task == task:
-                return existing
-            if existing is not None and not replace:
-                raise OperationAlreadyRegisteredError(
-                    operation, ".".join(key), str(existing.source), str(source)
-                )
-            cls._registrations[key] = registration
+            stored = cls._store_registration(key, registration, replace)
             if replace:
                 cls._overridden.add(key)
-                cls._task_failures.pop(key, None)
+                cls._failures.pop(key, None)
+                scope = key[:3]
+                cls._replaced.add(scope)
+                other_kind = (
+                    OperationKind.ASYNC if kind is OperationKind.SYNC else OperationKind.SYNC
+                )
+                other_key = (*scope, other_kind)
+                if other_key in cls._failures:
+                    failures = [
+                        failure for failure in cls._failures[other_key] if not failure.unknown_kind
+                    ]
+                    if failures:
+                        cls._failures[other_key] = failures
+                    else:
+                        del cls._failures[other_key]
+            return stored
+
+    @classmethod
+    def _store_registration(
+        cls, key: _RegistrationKey, registration: Registration, replace: bool = False
+    ) -> Registration:
+        # Called with the state lock held. Bound method accesses produce equal objects.
+        existing = cls._registrations.get(key)
+        if existing is not None:
+            if existing.task == registration.task:
+                return existing
+            if not replace:
+                raise OperationAlreadyRegisteredError(
+                    key[0],
+                    ".".join(key[:3]),
+                    str(existing.source),
+                    str(registration.source),
+                    key[3].value,
+                )
+        cls._registrations[key] = registration
         return registration
 
     @classmethod
-    def deregister(cls, *, operation: str, platform: str, connection: str) -> None:
-        """Remove the task registered for the key, if any.
+    def deregister(
+        cls,
+        *,
+        operation: str,
+        platform: str,
+        connection: str,
+        kind: OperationKind | str | None = None,
+    ) -> None:
+        """Remove a registration of the given kind, or both when no kind is given.
 
-        This also removes a task that an installed distribution declares for the key, or
-        failed to load, even when the entry points are loaded later.
+        This clears failures and suppresses package declarations for the affected keys,
+        even when the entry points are loaded later. Repeated removal is harmless.
+
+        Raises:
+            ValueError: ``kind`` is neither ``"sync"`` nor ``"async"``
+
         """
-        key = (operation, platform, connection)
+        selected_kind = _normalize_kind(kind)
+        kinds = OperationKind if selected_kind is None else (selected_kind,)
         with cls._lock:
-            cls._registrations.pop(key, None)
-            cls._task_failures.pop(key, None)
-            cls._overridden.add(key)
+            for removed_kind in kinds:
+                key = (operation, platform, connection, removed_kind)
+                cls._registrations.pop(key, None)
+                cls._failures.pop(key, None)
+                cls._overridden.add(key)
 
     @classmethod
-    def get(cls, operation: str, platform: str, connection: str) -> Registration:
-        """Return the registration for the key.
+    def get(
+        cls,
+        operation: str,
+        platform: str,
+        connection: str,
+        *,
+        kind: OperationKind | str | None = None,
+    ) -> Registration:
+        """Return the requested kind of task, or the sole task when no kind is given.
+
+        A lookup without a kind checks only the registered kind's failure when exactly
+        one kind is registered. It checks both kinds when both or neither is registered.
 
         Returns:
             The registration.
 
         Raises:
+            ValueError: ``kind`` is neither ``"sync"`` nor ``"async"``
             nornir.core.exceptions.OperationError: a problem is recorded for the
-                Operation name or for the key, such as an entry point that cannot be
-                loaded
+                Operation name or an applicable kind
+            nornir.core.exceptions.OperationAmbiguousRegistrationError: both kinds are
+                registered without recorded failures and ``kind`` was omitted or set
+                to ``None``
             nornir.core.exceptions.OperationNotRegisteredError: no task is registered for
-                the key
+                the requested kind, or neither kind is registered when no kind is given
 
         """
-        key = (operation, platform, connection)
+        selected_kind = _normalize_kind(kind)
+        sync, async_ = cls._snapshot(operation, platform, connection)
+        if selected_kind is None:
+            if sync.registration is not None and async_.registration is None:
+                selected_kind = OperationKind.SYNC
+            elif async_.registration is not None and sync.registration is None:
+                selected_kind = OperationKind.ASYNC
+        if selected_kind is None:
+            failure = sync.failure or async_.failure
+            if failure is not None:
+                error = _copy_error(failure)
+                raise error
+            if sync.registration is not None and async_.registration is not None:
+                raise OperationAmbiguousRegistrationError(operation, platform, connection)
+            registration = None
+        else:
+            selected = sync if selected_kind is OperationKind.SYNC else async_
+            registration = selected.resolve()
+        if registration is None:
+            raise OperationNotRegisteredError(
+                operation,
+                platform,
+                connection,
+                cls._keys_of(operation),
+                kind=None if selected_kind is None else selected_kind.value,
+            )
+        return registration
+
+    @classmethod
+    def _snapshot(
+        cls, operation: str, platform: str, connection: str
+    ) -> tuple[_RegistrationState, _RegistrationState]:
+        """Read the sync and async states together after checking shared failures.
+
+        Returns:
+            The sync state followed by the async state.
+
+        """
         cls._check(operation)
         with cls._lock:
-            failures = cls._task_failures.get(key)
-        if failures:
-            failure = _copy_error(failures[0])
-            raise failure
-        with cls._lock:
-            registration = cls._registrations.get(key)
-            if registration is None:
-                raise OperationNotRegisteredError(
-                    operation, platform, connection, cls._keys_of(operation)
-                )
-            return registration
+            return (
+                cls._state((operation, platform, connection, OperationKind.SYNC)),
+                cls._state((operation, platform, connection, OperationKind.ASYNC)),
+            )
+
+    @classmethod
+    def _state(cls, key: _RegistrationKey) -> _RegistrationState:
+        # Called with the state lock held.
+        failures = cls._failures.get(key)
+        return _RegistrationState(
+            cls._registrations.get(key), failures[0].error if failures else None
+        )
 
     @classmethod
     def contract(cls, name: str) -> type[Operation[Any, Any]]:
@@ -578,13 +703,12 @@ class OperationRegistry:
         cls.load()
         with cls._lock:
             names = set(cls._contracts) | {key[0] for key in cls._registrations}
+            registrations = sorted(cls._registrations.items())
             infos = []
             for name in sorted(names):
                 operation = cls._contracts.get(name)
                 implementations = tuple(
-                    registration
-                    for key, registration in sorted(cls._registrations.items())
-                    if key[0] == name
+                    registration for key, registration in registrations if key[0] == name
                 )
                 infos.append(
                     OperationInfo(
@@ -604,6 +728,7 @@ class OperationRegistry:
         Reads the ``nornir.plugins.operations`` and ``nornir.plugins.operation_tasks``
         entry-point groups once per process. An entry point that cannot be loaded does not
         stop the others: its error is recorded for its key or its Operation name.
+        Operation-name errors are reported before task errors.
 
         Raises:
             nornir.core.exceptions.OperationEntryPointError: an entry point is malformed
@@ -614,14 +739,14 @@ class OperationRegistry:
         """
         cls._load_entry_points()
         with cls._lock:
-            failures = [
-                failure
-                for recorded in (cls._failures, cls._task_failures)
-                for found in recorded.values()
-                for failure in found
-            ]
+            failures = next(
+                (recorded for scope, recorded in cls._failures.items() if isinstance(scope, str)),
+                None,
+            )
+            if failures is None:
+                failures = next(iter(cls._failures.values()), None)
         if failures:
-            failure = _copy_error(failures[0])
+            failure = _copy_error(failures[0].error)
             raise failure
 
     @classmethod
@@ -636,17 +761,14 @@ class OperationRegistry:
         with cls._lock:
             failures = cls._failures.get(name)
         if failures:
-            failure = _copy_error(failures[0])
+            failure = _copy_error(failures[0].error)
             raise failure
 
     @classmethod
-    def _record_failure(cls, scope: str | tuple[str, str, str], failure: OperationError) -> None:
-        """Record ``failure`` for an Operation name, or for an implementation key."""
+    def _record_failure(cls, operation: str, failure: OperationError) -> None:
+        """Record a shared failure for an Operation name."""
         with cls._lock:
-            if isinstance(scope, tuple):
-                cls._task_failures.setdefault(scope, []).append(failure)
-            else:
-                cls._failures.setdefault(scope, []).append(failure)
+            cls._failures.setdefault(operation, []).append(_RecordedFailure(failure))
 
     @classmethod
     def _load_entry_points(cls) -> None:
@@ -658,7 +780,7 @@ class OperationRegistry:
             cls._loading_thread = threading.get_ident()
             try:
                 for entry_point in importlib.metadata.entry_points(group=OPERATIONS_GROUP):
-                    cls._try_load(entry_point, entry_point.name, cls._load_contract)
+                    cls._try_load_contract(entry_point)
                 for entry_point in importlib.metadata.entry_points(group=OPERATION_TASKS_GROUP):
                     cls._load_task_entry_point(entry_point)
                 cls._loaded = True
@@ -667,47 +789,119 @@ class OperationRegistry:
 
     @classmethod
     def _load_task_entry_point(cls, entry_point: importlib.metadata.EntryPoint) -> None:
-        parts = entry_point.name.split(".")
-        if len(parts) != 3 or not all(parts):  # noqa: PLR2004 - operation, platform, connection
-            cls._record_failure(
-                parts[0],
+        match entry_point.name.split("."):
+            case [operation, platform, connection] if operation and platform and connection:
+                cls._discover_task(entry_point, operation, platform, connection, None)
+                return
+            case [
+                operation,
+                platform,
+                connection,
+                ("sync" | "async") as kind,
+            ] if operation and platform and connection:
+                cls._discover_task(
+                    entry_point, operation, platform, connection, OperationKind(kind)
+                )
+                return
+
+        operation = entry_point.name.partition(".")[0]
+        cls._record_failure(
+            operation,
+            OperationEntryPointError(
+                operation,
+                cls._distribution(entry_point),
+                entry_point.name,
+                f"in {OPERATION_TASKS_GROUP!r}, the name must be "
+                "'<operation>.<platform>.<connection>' or "
+                "'<operation>.<platform>.<connection>.<kind>' (kind: 'sync' or 'async').",
+            ),
+        )
+
+    @classmethod
+    def _discover_task(
+        cls,
+        entry_point: importlib.metadata.EntryPoint,
+        operation: str,
+        platform: str,
+        connection: str,
+        declared_kind: OperationKind | None,
+    ) -> None:
+        kinds = OperationKind if declared_kind is None else (declared_kind,)
+        keys = tuple((operation, platform, connection, kind) for kind in kinds)
+        with cls._lock:
+            if all(key in cls._overridden for key in keys):
+                return
+
+        try:
+            registration = cls._load_task(entry_point, operation, platform, connection)
+        except Exception as e:  # noqa: BLE001 - any import error is recorded
+            cls._record_task_failure(
+                keys,
+                cls._import_error(operation, entry_point, e),
+                unknown_kind=declared_kind is None,
+            )
+            return
+        if declared_kind is not None and registration.kind is not declared_kind:
+            cls._record_task_failure(
+                keys,
                 OperationEntryPointError(
-                    parts[0],
+                    operation,
                     cls._distribution(entry_point),
                     entry_point.name,
-                    f"in {OPERATION_TASKS_GROUP!r}, the name must be "
-                    "'<operation>.<platform>.<connection>'.",
+                    f"declares kind {declared_kind.value!r} but loads a {registration.kind} task.",
                 ),
             )
             return
-        key = (parts[0], parts[1], parts[2])
-        with cls._lock:
-            overridden = key in cls._overridden
-        # register(replace=True) or deregister() decided the key: the module is not
-        # imported, so it cannot fail.
-        if not overridden:
-            cls._try_load(entry_point, key, cls._load_task)
+
+        key = (operation, platform, connection, registration.kind)
+        try:
+            with cls._lock:
+                if key not in cls._overridden:
+                    cls._store_registration(key, registration)
+        except OperationError as e:
+            cls._record_task_failure((key,), e)
+        except Exception as e:  # noqa: BLE001 - callable equality can raise during publication
+            cls._record_task_failure((key,), cls._import_error(operation, entry_point, e))
 
     @classmethod
-    def _try_load(
+    def _record_task_failure(
         cls,
-        entry_point: importlib.metadata.EntryPoint,
-        scope: str | tuple[str, str, str],
-        load: Callable[[importlib.metadata.EntryPoint], None],
+        keys: tuple[_RegistrationKey, ...],
+        failure: OperationError,
+        *,
+        unknown_kind: bool = False,
     ) -> None:
+        with cls._lock:
+            if unknown_kind and keys[0][:3] in cls._replaced:
+                return
+            recorded = _RecordedFailure(failure, unknown_kind)
+            for key in keys:
+                if key not in cls._overridden:
+                    cls._failures.setdefault(key, []).append(recorded)
+
+    @classmethod
+    def _try_load_contract(cls, entry_point: importlib.metadata.EntryPoint) -> None:
         try:
-            load(entry_point)
+            cls._load_contract(entry_point)
         except OperationError as e:
-            cls._record_failure(scope, e)
+            cls._record_failure(entry_point.name, e)
         except Exception as e:  # noqa: BLE001 - any import error is recorded, not raised
-            error = OperationEntryPointError(
-                scope[0] if isinstance(scope, tuple) else scope,
-                cls._distribution(entry_point),
-                entry_point.name,
-                f"cannot load {entry_point.value!r}: {type(e).__name__}: {e}",
+            cls._record_failure(
+                entry_point.name, cls._import_error(entry_point.name, entry_point, e)
             )
-            error.__cause__ = e
-            cls._record_failure(scope, error)
+
+    @classmethod
+    def _import_error(
+        cls, operation: str, entry_point: importlib.metadata.EntryPoint, cause: Exception
+    ) -> OperationEntryPointError:
+        error = OperationEntryPointError(
+            operation,
+            cls._distribution(entry_point),
+            entry_point.name,
+            f"cannot load {entry_point.value!r}: {type(cause).__name__}: {cause}",
+        )
+        error.__cause__ = cause
+        return error
 
     @staticmethod
     def _distribution(entry_point: importlib.metadata.EntryPoint) -> str:
@@ -730,18 +924,25 @@ class OperationRegistry:
             )
 
     @classmethod
-    def _load_task(cls, entry_point: importlib.metadata.EntryPoint) -> None:
-        distribution = cls._distribution(entry_point)
-        operation, platform, connection = entry_point.name.split(".")
+    def _load_task(
+        cls,
+        entry_point: importlib.metadata.EntryPoint,
+        operation: str,
+        platform: str,
+        connection: str,
+    ) -> Registration:
         task = entry_point.load()
+        if not callable(task):
+            msg = f"{entry_point.value!r} must resolve to a callable task"
+            raise TypeError(msg)
         source = RegistrationSource(
             kind="entry_point",
             module=getattr(task, "__module__", None) or entry_point.module,
             qualname=getattr(task, "__qualname__", None) or entry_point.attr,
-            distribution=distribution,
+            distribution=cls._distribution(entry_point),
             entry_point=entry_point.name,
         )
-        cls._register(operation, platform, connection, task, source, replace=False)
+        return Registration(operation, platform, connection, task, _task_kind(task), source)
 
     @classmethod
     def _register_contract(cls, operation: type[Operation[Any, Any]]) -> None:
@@ -770,9 +971,16 @@ class OperationRegistry:
 
     @classmethod
     def _keys_of(cls, operation: str) -> tuple[str, ...]:
-        return tuple(
-            sorted(f"{key[1]}.{key[2]}" for key in cls._registrations if key[0] == operation)
-        )
+        with cls._lock:
+            return tuple(
+                sorted(
+                    {
+                        f"{platform}.{connection} ({kind})"
+                        for name, platform, connection, kind in cls._registrations
+                        if name == operation
+                    }
+                )
+            )
 
     @classmethod
     def _reset(cls) -> None:
@@ -781,8 +989,8 @@ class OperationRegistry:
             cls._contracts.clear()
             cls._registrations.clear()
             cls._failures.clear()
-            cls._task_failures.clear()
             cls._overridden.clear()
+            cls._replaced.clear()
             cls._loaded = False
 
 
@@ -1085,31 +1293,45 @@ class _OperationTask(Task):
         none.
 
         Raises:
+            nornir.core.exceptions.OperationError: a problem is recorded for the
+                Operation name or the requested kind
             nornir.core.exceptions.OperationNotRegisteredError: no task is registered
-            nornir.core.exceptions.SyncTaskOnAsyncRunError: the task is synchronous on an
-                asynchronous run
-            nornir.core.exceptions.AsyncTaskOnSyncRunError: the task is asynchronous on a
-                synchronous run
+            nornir.core.exceptions.SyncTaskOnAsyncRunError: only a synchronous task is
+                registered on an asynchronous run
+            nornir.core.exceptions.AsyncTaskOnSyncRunError: only an asynchronous task is
+                registered on a synchronous run
 
         """
         operation = self.operation.name
         platform = host.get_connection_parameters(self.connection).platform
         self._platform = platform
+        kind = OperationKind.ASYNC if asynchronous else OperationKind.SYNC
         if platform is None:
-            raise OperationNotRegisteredError(operation, None, self.connection, host_name=host.name)
-        try:
-            registration = OperationRegistry.get(operation, platform, self.connection)
-        except OperationNotRegisteredError as e:
             raise OperationNotRegisteredError(
-                operation, platform, self.connection, e.registered, host.name
-            ) from None
-        self._selected_task_name = str(_source_of(registration.task))
-        task_name = _get_task_name(registration.task)
-        if asynchronous and registration.kind == "sync":
+                operation, None, self.connection, host_name=host.name, kind=kind.value
+            )
+        sync, async_ = OperationRegistry._snapshot(operation, platform, self.connection)
+        selected, opposite = (async_, sync) if asynchronous else (sync, async_)
+        registration = selected.resolve()
+        if registration is not None:
+            self.task = registration.task
+            self._selected_task_name = str(_source_of(self.task))
+            return
+        if opposite.registration is None or opposite.failure is not None:
+            raise OperationNotRegisteredError(
+                operation,
+                platform,
+                self.connection,
+                OperationRegistry._keys_of(operation),
+                host.name,
+                kind.value,
+            )
+        task = opposite.registration.task
+        self._selected_task_name = str(_source_of(task))
+        task_name = _get_task_name(task)
+        if asynchronous:
             raise SyncTaskOnAsyncRunError(task_name, operation, host.name)
-        if not asynchronous and registration.kind == "async":
-            raise AsyncTaskOnSyncRunError(task_name, operation, host.name)
-        self.task = registration.task
+        raise AsyncTaskOnSyncRunError(task_name, operation, host.name)
 
     def _call_params(self, host: Host) -> Any:
         try:

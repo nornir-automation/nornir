@@ -54,11 +54,9 @@ def operation_registry() -> Iterator[type[OperationRegistry]]:
     with OperationRegistry._lock:
         contracts = dict(OperationRegistry._contracts)
         registrations = dict(OperationRegistry._registrations)
-        failures = {name: list(found) for name, found in OperationRegistry._failures.items()}
-        task_failures = {
-            key: list(found) for key, found in OperationRegistry._task_failures.items()
-        }
+        failures = {scope: list(found) for scope, found in OperationRegistry._failures.items()}
         overridden = set(OperationRegistry._overridden)
+        replaced = set(OperationRegistry._replaced)
         loaded = OperationRegistry._loaded
         OperationRegistry._registrations.clear()
         OperationRegistry._loaded = True
@@ -70,10 +68,10 @@ def operation_registry() -> Iterator[type[OperationRegistry]]:
         OperationRegistry._registrations.update(registrations)
         OperationRegistry._failures.clear()
         OperationRegistry._failures.update(failures)
-        OperationRegistry._task_failures.clear()
-        OperationRegistry._task_failures.update(task_failures)
         OperationRegistry._overridden.clear()
         OperationRegistry._overridden.update(overridden)
+        OperationRegistry._replaced.clear()
+        OperationRegistry._replaced.update(replaced)
         OperationRegistry._loaded = loaded
 
 

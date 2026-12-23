@@ -33,6 +33,7 @@ from tests.core.operations_helpers import (
     Backup,
     BackupInput,
     BackupOutput,
+    DualModeTasks,
     GetConfig,
     GetConfigInput,
     GetConfigOutput,
@@ -46,7 +47,9 @@ from tests.core.operations_helpers import (
 from tests.core.run_helpers import EventLog
 
 if TYPE_CHECKING:
+    from nornir.core.inventory import Host
     from nornir.core.plugins.runners import RunnerPlugin
+    from nornir.core.task import AggregatedResult
 
 pytestmark = pytest.mark.usefixtures("operation_registry")
 
@@ -783,6 +786,70 @@ def test_an_asynchronous_task_runs_an_operation_with_arun_operation() -> None:
         assert result["r1"][0].result == SnapshotOutput(config="ios running r1", written="/b")
 
     asyncio.run(scenario())
+
+
+@pytest.mark.parametrize("asynchronous", [False, True], ids=["sync", "async"])
+@pytest.mark.parametrize("connection", [None, "scrapli"], ids=["inherited", "explicit"])
+def test_nested_operation_selects_its_kind_and_connection(
+    asynchronous: bool, connection: str | None
+) -> None:
+    napalm = DualModeTasks()
+    scrapli = DualModeTasks()
+    for name, pair in (("napalm", napalm), ("scrapli", scrapli)):
+        GetConfig.register(platform="ios", connection=name, task=pair.sync)
+        GetConfig.register(platform="ios", connection=name, task=pair.async_)
+
+    def run_snapshot(task: Task, params: SnapshotInput) -> SnapshotOutput:
+        config = task.run_operation(
+            GetConfig, GetConfigInput(retrieve="startup"), connection=connection
+        ).result
+        return SnapshotOutput(config=config.config, written=params.path)
+
+    async def arun_snapshot(task: Task, params: SnapshotInput) -> SnapshotOutput:
+        config = (
+            await task.arun_operation(
+                GetConfig, GetConfigInput(retrieve="startup"), connection=connection
+            )
+        ).result
+        return SnapshotOutput(config=config.config, written=params.path)
+
+    children: list[Task] = []
+
+    class ChildTaskLog(EventLog):
+        def subtask_instance_started(self, task: Task, host: Host) -> None:
+            super().subtask_instance_started(task, host)
+            children.append(task)
+
+    log = ChildTaskLog()
+    Snapshot.register(
+        platform="ios",
+        connection="napalm",
+        task=arun_snapshot if asynchronous else run_snapshot,
+    )
+    params = SnapshotInput(path="/b")
+
+    async def scenario() -> AggregatedResult[SnapshotOutput]:
+        nr = make_nornir(AsyncioRunner(), {"r1": "ios"}, "unused", processors=[log])
+        return await nr.arun_operation(Snapshot, params, connection="napalm").result()
+
+    if asynchronous:
+        result = asyncio.run(scenario())
+    else:
+        nr = make_nornir(SerialRunner(), {"r1": "ios"}, "unused", processors=[log])
+        result = nr.run_operation(Snapshot, params, connection="napalm").result()
+
+    chosen, unused = (napalm, scrapli) if connection is None else (scrapli, napalm)
+    mode = "async" if asynchronous else "sync"
+    expected_config = f"{mode} startup r1"
+    parent, child = result["r1"]
+    assert parent.result == SnapshotOutput(config=expected_config, written="/b")
+    assert child.result == GetConfigOutput(config=expected_config)
+    assert child.name == "get_config"
+    (selected_task,) = children
+    assert selected_task.task == (chosen.async_ if asynchronous else chosen.sync)
+    assert chosen.async_hosts == (["r1"] if asynchronous else [])
+    assert chosen.sync_hosts == ([] if asynchronous else ["r1"])
+    assert unused.async_hosts == unused.sync_hosts == []
 
 
 def test_run_operation_with_an_asynchronous_task_registered_fails_the_subtask() -> None:

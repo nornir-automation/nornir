@@ -1,23 +1,17 @@
 <!--
-Sync Impact Report — v1.3.0
+Sync Impact Report — v1.4.0
 =====================================
-Version change: 1.2.0 → 1.3.0 (MINOR: which CI jobs a pull request must pass)
+Version change: 1.3.0 → 1.4.0 (MINOR: Principle VI guidance materially expanded)
 
 Modified principles:
-  - IV. Tested Across the Whole Support Matrix: states which jobs run on a pull request and
-    which run after merge. Pull requests test macOS on the oldest and newest supported Python
-    only. The supported versions and platforms do not change.
-
-Modified sections:
-  - Development Workflow: a pull request must pass every CI job that runs on pull requests,
-    instead of the full CI matrix.
+  - VI. Stable Public API, Semantic Versioning: compatibility is assessed against stable
+    releases. Changing or removing an API or behavior that has appeared only in prereleases is
+    not a breaking change. Deprecation warnings are required for stable APIs.
 
 Added sections: none. Removed sections: none.
 
 Propagation status:
-  - AGENTS.md: updated, the supported versions paragraph states the macOS exception.
-  - CONTRIBUTING.rst: updated, the CI paragraph states the macOS exception.
-  - .specify/templates/: no text about the CI matrix; no edit needed.
+  - .specify/templates/: no text about API compatibility; no edit needed.
 
 Deferred TODOs:
   - TODO(COMMIT_CONVENTION): carried over from v1.1.0, unchanged.
@@ -118,17 +112,25 @@ The public API is everything importable from `nornir` without a leading undersco
 contracts `ConnectionPlugin`, `InventoryPlugin`, `RunnerPlugin`, `Processor`, and
 `TransformFunction`.
 
-These contracts are `typing.Protocol` definitions: third-party plugins satisfy them structurally
-without subclassing. Changing a signature therefore breaks every conforming plugin at once, with no
-inheritance error to catch it. Signature changes MUST be treated as breaking.
+Reviewers MUST assess compatibility against the public API and behavior shipped in stable
+releases. Changing or removing an API or behavior that has appeared only in prereleases
+(including alphas, betas and release candidates) MUST NOT count as a breaking change.
+The same rule applies to work that has never shipped.
+
+Once an API or behavior ships in a stable release, changing its public signature, removing
+it or introducing incompatible behavior MUST count as a breaking change. This protection
+continues when a later prerelease modifies the same API. For example, removing a parameter
+introduced only in a beta is allowed if the stable signature is preserved.
 
 Releases follow semantic versioning — MAJOR for breaking changes, MINOR for backward-compatible
 additions, PATCH for fixes. A breaking change MUST ship in a MAJOR release accompanied by an
-upgrade guide under `docs/upgrading/`. Deprecations MUST emit a warning for at least one MINOR
-release before removal.
+upgrade guide under `docs/upgrading/`. Deprecations of stable APIs MUST emit a warning for at
+least one MINOR release before removal. Principle V applies to user-visible changes throughout
+the prerelease cycle.
 
-**Rationale**: An ecosystem of third-party plugins pins against these interfaces, and structural
-typing means breakage surfaces at the user's runtime rather than at import.
+**Rationale**: Prerelease feedback lets maintainers refine new interfaces before users rely on
+a stable contract. Third-party plugins satisfy Nornir's `typing.Protocol` contracts structurally,
+so an incompatible change to a stable signature can surface only when a user runs a plugin.
 
 ## Quality Gates and Tooling
 
@@ -206,4 +208,4 @@ principles above. Any deliberate deviation MUST be recorded in the pull request 
 justification and, when it affects design, in the Complexity Tracking table of the feature's
 `plan.md`.
 
-**Version**: 1.3.0 | **Ratified**: 2026-08-22 | **Last Amended**: 2026-12-22
+**Version**: 1.4.0 | **Ratified**: 2026-08-22 | **Last Amended**: 2026-12-22

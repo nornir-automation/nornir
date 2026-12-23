@@ -90,13 +90,16 @@ executed by `make nbval` and their stored output is compared against the run. Ne
 trim, or tidy notebook output — re-execute the notebook and commit what it actually produced.
 Output that varies run to run is normalised in `docs/nbval_sanitize.cfg`.
 
-**Public API changes are breaking changes.** The public surface is everything importable from
+**Stable public API compatibility.** The public surface is everything importable from
 `nornir` without a leading underscore, plus the `ConnectionPlugin`, `InventoryPlugin`,
 `RunnerPlugin`, `Processor`, and `TransformFunction` contracts. These are `typing.Protocol`
 definitions, so third-party plugins satisfy them structurally — changing a signature breaks every
-conforming plugin at once, with no inheritance error anywhere to catch it. Treat any signature
-change as breaking, ship it in a MAJOR release with a guide under `docs/upgrading/`, and give
-deprecations at least one MINOR release of warnings first.
+conforming plugin at once, with no inheritance error anywhere to catch it. Assess compatibility
+against stable releases. Signature changes, removals, and incompatible behavior in the stable
+public API require a MAJOR release and a guide under `docs/upgrading/`. Warn for at least one
+MINOR release before removing a deprecated stable API. APIs and behavior that shipped only in
+prereleases can change before a stable release. Document user-visible changes throughout the
+prerelease cycle.
 
 **Windows is a real target.** Do not assume POSIX path separators, unlimited path lengths, or
 shell semantics.
