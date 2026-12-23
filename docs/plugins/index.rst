@@ -1,13 +1,7 @@
 Plugins
 =======
 
-Nornir includes an inventory plugin and three runners. See the
-:doc:`community plugin list <../community/plugin_list>` for additional plugins.
-
-.. toctree::
-   :maxdepth: 1
-
-   execution_model
+Nornir is a pluggable system and only very basic ones are included with nornir 3, for a list of third party plugins visit :ref:`community plugins`
 
 .. image:: ../_images/Nornir3_Plugins_v0.jpg
    
@@ -111,8 +105,12 @@ new, empty dictionary of its own: the other registers keep their plugins, and th
 register no longer shares names with them. The capability-aware registers each have
 their own dictionary.
 
-The built-in :doc:`SimpleInventory plugin <../api/nornir/plugins/inventory/simple>`
-reads hosts, groups and defaults from YAML files.
+Included
+________
+
+.. automodule:: nornir.plugins.inventory.__init__
+  :members:
+  :undoc-members:
 
 Transform functions
 -------------------
@@ -134,8 +132,14 @@ serial, threaded, and asyncio execution. The threaded runner remains the default
 selecting the asyncio runner is explicit. See :doc:`execution_model` and the executed
 :doc:`../howto/asyncio_runner` notebook for usage.
 
-See the :doc:`runner API reference <../api/nornir/plugins/runners/__init__>`
-for constructor options and methods.
+Included
+________
+
+.. automodule:: nornir.plugins.runners.__init__
+  :members:
+  :undoc-members:
+
+For more details about the included runners, read the :doc:`execution_model`.
 
 Operations
 ----------

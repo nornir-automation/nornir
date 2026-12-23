@@ -1,40 +1,50 @@
-Nornir documentation
-====================
+Welcome to nornir's documentation!
+===================================
 
 .. image:: _static/logo/nornir_logo_02.jpg
    :height: 500px
    :width: 500px
 
-Nornir is a Python framework for network automation. You define tasks as Python
-functions, select hosts from your inventory and run the tasks across those hosts.
-You can use your usual Python tools to test and debug each task.
+Nornir is an automation framework written in python to be used with python. Most automation
+frameworks hide the language they are written in by using some cumbersome pseudo-language
+which usually is almost Turing complete, but lacks tooling to debug and troubleshoot. Integrating
+with other systems is also usually quite hard as they usually have complex APIs if any at all.
+Some of the other common problems of those pseudo-languages is that are usually quite bad
+at dealing with data and re-usability is limited.
 
-**Coming back to Nornir?** See :doc:`upgrading/3_7` for what changed, what to
-check in your scripts and how to follow a run as each host finishes.
+Nornir aims to solve those problems by providing a pure python framework. Just imagine Nornir
+as the Flask of automation. Nornir will take care of dealing with the inventory where you
+have your host information, it will take care of dispatching the tasks to your devices and
+will provide a common framework to write "plugins".
 
-Find a guide
-============
+How the documentation is structured
+===================================
 
-- Start with the :doc:`tutorial <tutorial/index>` to load an inventory and run your first task.
-- Follow the :doc:`how-to guides <howto/index>` for examples of specific workflows.
-- Look up :doc:`Python classes and functions <api/index>` or :doc:`configuration settings <configuration/index>`.
-- Find :doc:`community plugins <community/plugin_list>` for the devices and services you use.
+- The :doc:`Tutorial <tutorial/index>` is a great place to start for new users.
+- :doc:`How-to guides <howto/index>` aim to solve a specific use case or answer key problems. These guides can be more advanced than the tutorial and can assume some knowledge about how Nornir and related technologies work.
+- :doc:`The API section <api/index>` contains the API reference for Nornir and describe the core functions.
+- :doc:`Configuration <configuration/index>` describe the configuration parameters of Nornir and their default settings.
+- The :doc:`Community plugins <community/plugin_list>` page is a good place to find plugins for Nornir.
 
-Read device facts and interfaces
-=================================
+Is something missing from the documentation? Please open an issue and `tell us what you are missing <https://github.com/nornir-automation/nornir/issues>`_ or `open a pull request <https://github.com/nornir-automation/nornir/pulls>`_ and suggest an improvement.
 
-This example uses the ``nornir_napalm`` and ``nornir_utils`` plugins and an
-existing inventory configured in ``nornir.yaml``.
+A first glance
+==============
 
-.. code-block:: python
+Here is an example on how to quickly build a runbook leveraging Nornir to retrieve information from the network::
 
     from nornir import InitNornir
-    from nornir_napalm.plugins.tasks import napalm_get
     from nornir_utils.plugins.functions import print_result
+    from nornir_napalm.plugins.tasks import napalm_get
 
-    with InitNornir(config_file="nornir.yaml", dry_run=True) as nr:
-        results = nr.run(task=napalm_get, getters=["facts", "interfaces"])
-        print_result(results)
+    nr = InitNornir(
+        config_file="nornir.yaml", dry_run=True
+    )
+
+    results = nr.run(
+        task=napalm_get, getters=["facts", "interfaces"]
+    )
+    print_result(results)
 
 
 Contents

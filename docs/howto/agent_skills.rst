@@ -8,17 +8,16 @@ in the package, so the skills you install describe the Nornir version installed 
 The package includes these skills:
 
 ``nornir-writing-tasks``
-   Write tasks with :doc:`typed results <../tutorial/task_results>`, report progress,
-   handle failed hosts and run :doc:`Operations <operations>` across platforms.
+   Write task functions with typed results, and read ``Result`` and ``AggregatedResult``
+   objects, including the results of failed hosts.
 
 ``nornir-sync-and-async``
-   Choose a :doc:`runner <../plugins/execution_model>`, write ``async def`` tasks,
-   load inventory with ``AInitNornir`` and :doc:`monitor or cancel runs <long_running_tasks>`.
+   Choose a runner, write ``async def`` tasks, load the inventory with ``AInitNornir``, and
+   follow, cancel or time-limit a run.
 
 ``nornir-choosing-connection-plugins``
-   Choose between ``nornir_netmiko``, ``nornir_napalm`` and ``nornir_scrapli``, check
-   the modes your installed plugins support and :doc:`manage connections <handling_connections>` in
-   synchronous or asynchronous tasks.
+   Choose between ``nornir_netmiko``, ``nornir_napalm`` and ``nornir_scrapli``, and open
+   and close connections in sync or async code.
 
 The skills follow the `Agent Skills <https://agentskills.io>`_ format. They are in the
 ``.agents/skills/`` directory of the installed ``nornir`` package.

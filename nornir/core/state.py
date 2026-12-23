@@ -4,9 +4,14 @@ from typing import Any
 
 
 class GlobalState:
-    """Share state across Nornir instances created by filtering an inventory.
+    """Placeholder to share data amongst different versions of Nornir.
 
-    The ``failed_hosts`` set contains the names of hosts where a task failed.
+    The same object is shared amongst all the versions of Nornir that result from
+    running ``filter`` multiple times.
+
+    Attributes:
+        failed_hosts: Hosts that have failed to run a task properly
+
     """
 
     __slots__ = "dry_run", "failed_hosts"

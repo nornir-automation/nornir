@@ -4,19 +4,23 @@
 
 ![logo][logo]
 
-Nornir is a Python framework for network automation. Write a task as a Python function, select hosts from your inventory and run the task across those hosts. You can step through the task with your usual Python debugger.
+Nornir is a pure Python automation framework intented to be used directly from Python. While most automation frameworks use their own Domain Specific Language (DSL) which you use to describe what you want to have done, Nornir lets you control everything from Python.
 
-**Returning to Nornir?** The [3.7 upgrade guide](https://nornir.readthedocs.io/en/stable/upgrading/3_7.html) covers what to check in your scripts and how to see results as each host finishes. The threaded runner is still the default.
+One of the benefits we want to highlight with this approach is the ease of troubleshooting, if something goes wrong you can just use your existing debug tools directly from Python (just add a line of `import pdb` & `pdb.set_trace()` and you're good to go). Doing the same using a DSL can be quite time consuming.
+
+What Nornir brings to the table is that it takes care of dealing with your inventory and manages the job of dispatching the tasks you want to run against your nodes and devices. The framework provides a very simple way to write plugins if you aren't happy with the ones we ship. Of course if you have written a plugin you think can be useful to others, please send us your code and test cases as a [pull request](https://github.com/nornir-automation/nornir/pulls).
 
 ## Install
 
-Nornir 3.7.0 supports Python 3.10 through 3.15. This is the last release to support Python 3.10.
+ Install Nornir with pip.
 
-We recommend [uv](https://docs.astral.sh/uv/) for managing Python dependencies. In a uv project, run `uv add nornir`. If you use pip, run `python -m pip install nornir` in your virtual environment.
+```bash
+pip install nornir
+```
 
 ## Plugins
 
-Nornir includes `SimpleInventory` and the threaded, serial and asyncio runners. Install [community plugins](https://nornir.readthedocs.io/en/stable/community/plugin_list.html) separately for device connections, vendor-specific tasks and integrations.
+Since version 3.0.0 nornir doesn't ship with plugins, instead you can rely on `pip` to install them for you. You can find a non-exhaustive list of plugins here: [https://nornir.readthedocs.io/en/latest/community/plugin_list.html](https://nornir.readthedocs.io/en/latest/community/plugin_list.html)
 
 If you wrote a plugin and want to add it to the list don't hesitate to [add it yourself](https://github.com/nornir-automation/nornir/blob/main/docs/community/plugin_list.rst)
 

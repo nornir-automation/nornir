@@ -1,5 +1,5 @@
-Upgrading Nornir
-================
+Notes when upgrading nornir
+===========================
 
 .. toctree::
    :maxdepth: 1
