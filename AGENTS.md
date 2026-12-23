@@ -64,9 +64,10 @@ docs/upgrading/       major-version upgrade guides
 | `make docs` | Regenerates the API reference, then builds Sphinx HTML. |
 | `make docker-tests` | Runs the whole suite in the CI Linux image. |
 
-Supported Python is 3.10 through 3.15, on Linux, macOS, and Windows. All three platforms are
-first-class in CI. Pull requests test macOS on 3.10 and 3.15 only; pushes to `main` or `develop`
-and tags test every version on every platform.
+Supported Python is 3.10 through 3.15, on Linux, macOS, and Windows. Pull requests, pushes to
+`main` or `develop`, and tags test every supported Python version on Linux and Windows. While
+GitHub-hosted macOS capacity is limited, a temporary exception to Principle IV moves macOS
+checks to a weekly run. It tests Python 3.10 and 3.15 on both `main` and `develop`.
 
 ## Conventions that actually bite
 
