@@ -14,8 +14,6 @@ Propagation status:
   - .specify/templates/: no text about API compatibility; no edit needed.
 
 Deferred TODOs:
-  - TODO(AGENTS_PRERELEASE_API): AGENTS.md still says to treat any signature change as breaking
-    and does not mention APIs that have appeared only in prereleases.
   - TODO(COMMIT_CONVENTION): carried over from v1.1.0, unchanged.
 -->
 
