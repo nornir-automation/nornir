@@ -75,7 +75,7 @@ router1:
 
 ### nornir_scrapli and asyncio
 
-The table below describes asyncio support in the nornir_scrapli 1.6.0 pre-release and the 2.0.0 proposal. Both use the asyncio runner introduced in Nornir 3.7. `nornir_scrapli.async_tasks` has the async tasks, with the same names, arguments and results as the tasks in `nornir_scrapli.tasks`.
+nornir_scrapli 1.6.0 and 2.0.0 require Nornir 3.7.0 or later. `nornir_scrapli.async_tasks` has the async tasks, with the same names, arguments and results as the tasks in `nornir_scrapli.tasks`.
 
 | | 1.6.0 (scrapli v1) | 2.0.0 (scrapli v2) |
 | --- | --- | --- |
@@ -131,6 +131,6 @@ Nornir reads connection parameters from the inventory when it opens a connection
 - [nornir_netmiko README](https://github.com/ktbyers/nornir_netmiko) and [Netmiko supported platforms](https://github.com/ktbyers/netmiko/blob/develop/PLATFORMS.md)
 - [nornir_napalm documentation](https://nornir.tech/nornir_napalm/), [nornir_napalm changelog](https://github.com/nornir-automation/nornir_napalm/blob/main/CHANGELOG.md) and [NAPALM supported devices](https://napalm.readthedocs.io/en/latest/support/)
 - [nornir_scrapli documentation](https://scrapli.github.io/nornir_scrapli/), [nornir_scrapli versioning](https://scrapli.github.io/nornir_scrapli/user_guide/versioning), [nornir_scrapli platform map](https://github.com/scrapli/nornir_scrapli/blob/main/nornir_scrapli/connection.py)
-- nornir_scrapli asyncio guides for [1.6.0a1](https://github.com/scrapli/nornir_scrapli/blob/1.6.0a1/docs/user_guide/asyncio.md) and [the 2.0.0 proposal](https://github.com/scrapli/nornir_scrapli/blob/eddec228edbe00e40869121e531ced77e0e05ab0/docs/user_guide/asyncio.md), and nornir_scrapli pull requests [#179](https://github.com/scrapli/nornir_scrapli/pull/179), [#196](https://github.com/scrapli/nornir_scrapli/pull/196) and [#197](https://github.com/scrapli/nornir_scrapli/pull/197)
+- nornir_scrapli asyncio guides for [1.6.0](https://github.com/scrapli/nornir_scrapli/blob/1.6.0/docs/user_guide/asyncio.md) and [2.0.0](https://github.com/scrapli/nornir_scrapli/blob/2.0.0/docs/user_guide/asyncio.md), and nornir_scrapli pull requests [#179](https://github.com/scrapli/nornir_scrapli/pull/179), [#196](https://github.com/scrapli/nornir_scrapli/pull/196) and [#197](https://github.com/scrapli/nornir_scrapli/pull/197)
 - [Writing capability-aware connection plugins](https://nornir.readthedocs.io/en/stable/howto/writing_capability_connection_plugins.html)
 - [How to handle connections to devices](https://nornir.readthedocs.io/en/stable/howto/handling_connections.html)
