@@ -113,7 +113,7 @@ Tests
 -------------
 As part of the automatic CI on every pull request, besides coding style checks and linting with ``ruff``, static type checking with ``mypy``, unit tests with ``pytest``, docs generation with ``sphinx`` and ``nbsphinx`` (for Jupyter notebooks) and verification of outputs in Jupyter notebook tutorials with pytest plugin ``nbval``.
 
-Pull requests, pushes to ``main`` or ``develop``, and tags run the tests on every supported Python version on Linux and Windows. While GitHub-hosted macOS runner capacity is limited, macOS tests run weekly on Saturdays at 03:17 UTC, using Python 3.10 and 3.15 on both ``main`` and ``develop``.
+Pull requests, pushes to ``main`` or ``develop``, and tags run the tests on every supported Python version on Linux and Windows. While GitHub-hosted macOS runner capacity is limited, macOS tests run weekly on Saturdays at 10:17 UTC, using Python 3.10 and 3.15 on both ``main`` and ``develop``.
 
 After modifying any code in the core, at first, we recommend running unit tests locally before running the whole test suite (which takes longer time):
 

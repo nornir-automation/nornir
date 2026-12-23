@@ -2,8 +2,8 @@
 name: Weekly macOS tests
 on:
   schedule:
-    # Saturday at 03:17 UTC, outside peak runner demand.
-    - cron: '17 3 * * 6'
+    # Saturday at 10:17 UTC (02:17 PST / 03:17 PDT).
+    - cron: '17 10 * * 6'
 
 permissions:
   contents: read
