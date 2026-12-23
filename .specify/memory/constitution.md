@@ -1,28 +1,20 @@
 <!--
-Sync Impact Report — v1.1.0
+Sync Impact Report — v1.4.0
 =====================================
-Version change: 1.0.0 → 1.1.0
+Version change: 1.3.0 → 1.4.0 (MINOR: Principle VI guidance materially expanded)
 
-Amendment incorporating maintainer review on PR #1094 (ogenstad):
+Modified principles:
+  - VI. Stable Public API, Semantic Versioning: compatibility is assessed against stable
+    releases. Changing or removing an API or behavior that has appeared only in prereleases is
+    not a breaking change. Deprecation warnings are required for stable APIs.
 
-- Principle IV: inherently platform-specific functionality is directed out of tree as a plugin
-  (aligning with Principle II) rather than merely being declared in the pull request.
-- Quality Gates / Dependency policy: development dependencies MAY be pinned or range-constrained
-  in pyproject.toml — nothing downstream is affected and the constraint doubles as a quick
-  reference — while runtime dependencies stay as loose as possible for broad installation.
-  Prose documents no longer cite dependency versions; pyproject.toml and uv.lock are the
-  reference. This resolves the former TODO(DEV_DEPENDENCY_PINS) in favour of the pins, and
-  drops the ruff-only exact-pin special case.
+Added sections: none. Removed sections: none.
 
 Propagation status:
-  ✅ CONTRIBUTING.rst — "Updating dependencies" pinning guidelines rewritten to match.
-  ✅ AGENTS.md — the "known drift" caveat replaced by the ratified policy, version numbers removed.
-  ✅ .specify/templates/ — no constitution-specific text to keep in sync; no edit needed.
+  - .specify/templates/: no text about API compatibility; no edit needed.
 
 Deferred TODOs:
-  - TODO(COMMIT_CONVENTION): Conventional Commits is stated as a forward requirement. Recent
-    history does not follow it (16 of the last 60 subjects carry a type prefix), so the rule
-    binds new work rather than describing existing history.
+  - TODO(COMMIT_CONVENTION): carried over from v1.1.0, unchanged.
 -->
 
 # Nornir Constitution
@@ -82,6 +74,10 @@ the fix and passes after it.
 platform (Linux, macOS, Windows). Windows is a first-class target, not best-effort: code MUST NOT
 assume POSIX path separators, unlimited path lengths, or shell semantics.
 
+CI runs every supported Python version on every supported platform for each push to `main` or
+`develop` and for each tag. A pull request runs the same jobs, except that macOS is tested only on
+the oldest and newest supported Python versions, because GitHub has few macOS runners.
+
 Functionality that is inherently platform-specific SHOULD NOT live in the core at all — it belongs
 out of tree as a plugin (Principle II). Where a change genuinely cannot be exercised on a platform,
 that MUST be stated explicitly in the pull request rather than being silently skipped.
@@ -98,8 +94,17 @@ User-visible changes MUST update the relevant page under `docs/` and add a `CHAN
 Tutorial and how-to notebooks MUST contain genuine verified output — never hand-written, edited, or
 stale sample output.
 
+The agent skills under `nornir/.agents/skills/` are documentation too. They ship inside the wheel,
+so every release carries the skills for that release, and `make wheel` fails if a skill is
+missing from the built wheel. A pull request that changes behaviour or public API described in a
+bundled skill MUST update that skill in the same pull request. A skill MUST NOT describe an API
+that is not in the release it ships with, and an API that is removed MUST be removed from every
+skill that mentions it. A deprecated API MUST NOT be recommended in a skill.
+
 **Rationale**: Notebook outputs are executed in CI precisely so documentation cannot drift away
-from behaviour. Prose that is not executed is prose that will eventually lie.
+from behaviour. Prose that is not executed is prose that will eventually lie. Bundled skills are
+read by coding agents that act on them without checking, so a stale skill produces wrong code in
+users' projects rather than a confused reader.
 
 ### VI. Stable Public API, Semantic Versioning
 
@@ -107,17 +112,25 @@ The public API is everything importable from `nornir` without a leading undersco
 contracts `ConnectionPlugin`, `InventoryPlugin`, `RunnerPlugin`, `Processor`, and
 `TransformFunction`.
 
-These contracts are `typing.Protocol` definitions: third-party plugins satisfy them structurally
-without subclassing. Changing a signature therefore breaks every conforming plugin at once, with no
-inheritance error to catch it. Signature changes MUST be treated as breaking.
+Reviewers MUST assess compatibility against the public API and behavior shipped in stable
+releases. Changing or removing an API or behavior that has appeared only in prereleases
+(including alphas, betas and release candidates) MUST NOT count as a breaking change.
+The same rule applies to work that has never shipped.
+
+Once an API or behavior ships in a stable release, changing its public signature, removing
+it or introducing incompatible behavior MUST count as a breaking change. This protection
+continues when a later prerelease modifies the same API. For example, removing a parameter
+introduced only in a beta is allowed if the stable signature is preserved.
 
 Releases follow semantic versioning — MAJOR for breaking changes, MINOR for backward-compatible
 additions, PATCH for fixes. A breaking change MUST ship in a MAJOR release accompanied by an
-upgrade guide under `docs/upgrading/`. Deprecations MUST emit a warning for at least one MINOR
-release before removal.
+upgrade guide under `docs/upgrading/`. Deprecations of stable APIs MUST emit a warning for at
+least one MINOR release before removal. Principle V applies to user-visible changes throughout
+the prerelease cycle.
 
-**Rationale**: An ecosystem of third-party plugins pins against these interfaces, and structural
-typing means breakage surfaces at the user's runtime rather than at import.
+**Rationale**: Prerelease feedback lets maintainers refine new interfaces before users rely on
+a stable contract. Third-party plugins satisfy Nornir's `typing.Protocol` contracts structurally,
+so an incompatible change to a stable signature can surface only when a user runs a plugin.
 
 ## Quality Gates and Tooling
 
@@ -167,7 +180,8 @@ Bug reports MUST include reproduction steps; an unreproducible bug cannot be fix
 regression-tested, and reproduction is the contributor's responsibility to supply.
 
 Commit messages follow Conventional Commits (`feat:`, `fix:`, `docs:`, `chore:`, `ci:`, `style:`).
-Every pull request MUST pass the full CI matrix and receive maintainer review before merge.
+Every pull request MUST pass all the CI jobs that run on pull requests (Principle IV) and receive
+maintainer review before merge.
 
 For work planned through Spec Kit, the `.specify/` workflow (specify → plan → tasks → implement)
 produces artifacts under `specs/`, and the Constitution Check in `plan-template.md` MUST be
@@ -194,4 +208,4 @@ principles above. Any deliberate deviation MUST be recorded in the pull request 
 justification and, when it affects design, in the Complexity Tracking table of the feature's
 `plan.md`.
 
-**Version**: 1.1.0 | **Ratified**: 2026-08-22 | **Last Amended**: 2026-09-06
+**Version**: 1.4.0 | **Ratified**: 2026-08-22 | **Last Amended**: 2026-12-22

@@ -1,0 +1,213 @@
+Upgrading to Nornir 3.7
+#######################
+
+This guide covers the upgrade from 3.6.1 to 3.7.0. You can keep your
+inventory, synchronous plugins and ``nr.run()`` calls. ``ThreadedRunner``
+remains the default. You can adopt streaming, Operations and asyncio
+independently.
+
+.. important::
+
+   Nornir 3.7.0 supports Python 3.10 through 3.15. **This is the last
+   release to support Python 3.10.** Plan to move to Python 3.11 or later
+   before your next Nornir upgrade.
+
+If you last used Nornir 2.x, start with the :doc:`2.x to 3.x guide <2_to_3>`.
+Device integrations and most tasks now come from :doc:`separate plugin
+packages <../community/plugin_list>`. If you use an earlier 3.x release,
+check the :doc:`changelog <../changelog/index>` for intervening changes.
+For example, 3.6.1 deprecated ``nornir.core.helpers.jinja_helper``. Use
+``nornir_jinja2`` for template rendering.
+
+Before you upgrade
+==================
+
+Save your current dependency files and lockfile so you can restore the
+working environment. Run your tests with your current Nornir version and
+record the results of a read-only task on a small group of hosts. Use the
+same plugins and hosts when you test 3.7.0.
+
+Type checking
+-------------
+
+To get full support for Nornir 3.7's new type annotations, we recommend
+using the latest version of ``ty`` or ``mypy``.
+
+Your type checker can now infer the result type from a task's return
+annotation. For example, if the task returns ``Result[str]`` or ``str``,
+the checker treats ``multi.result`` as a string. This changes what the
+checker reports, even when your script behaves exactly as before.
+
+* If a variable holds results from tasks with different return types, use
+  separate variables. If you need one variable, annotate it with
+  ``AggregatedResult`` from ``nornir.core.task``.
+* If your type checker reports a missing type parameter for a bare
+  ``Result``, specify the result type. Use ``Result[Any]`` if the type is
+  unknown, importing ``Any`` from ``typing``.
+* Check ``multi.failed`` before using ``multi.result``. The type annotation
+  describes success, but a failed host can return error text.
+
+See :doc:`../tutorial/task_results` for examples.
+
+Tasks that use ``yield`` or return a generator
+----------------------------------------------
+
+Review the body of each generator before running it against devices.
+Earlier versions could report success without executing its commands.
+Nornir now runs the generator as a task that reports progress. If you
+intend to pass a generator to the caller as data, return
+``Result(host=task.host, result=generator)``.
+
+Async tasks and inventory transforms
+------------------------------------
+
+Previously, ``nr.run()`` and ``task.run()`` could report success without
+running an async task. Similarly, ``InitNornir()`` could skip an async
+inventory transform. Nornir now raises an error in each case.
+
+* For ``AsyncTaskOnSyncRunError``, select ``AsyncioRunner`` and use
+  ``await nr.arun(...)`` for a task or ``await task.arun(...)`` for a subtask.
+  Check that the connection plugin supports asyncio.
+* For ``TransformFunctionNotSyncError``, load the inventory with
+  ``await AInitNornir(...)`` so Nornir awaits the transform. You can still
+  use a synchronous runner for your tasks.
+
+Connection cleanup
+------------------
+
+If a connection fails to close, ``Host.close_connections()`` tries every
+remaining connection on that host, logs later errors and raises the first
+error. If your cleanup code retries after an error, check which connections
+are still open.
+
+Install 3.7.0 in a test environment
+===================================
+
+Choose the instructions for your project. The version check should print
+``3.7.0``.
+
+With uv (recommended)
+---------------------
+
+We recommend `uv <https://docs.astral.sh/uv/>`_ for managing Python
+dependencies. From your project directory, pin Nornir to 3.7.0 and verify
+the version in the project environment.
+
+.. code-block:: bash
+
+   uv add "nornir==3.7.0"
+   uv run python -c "import nornir; print(nornir.__version__)"
+
+Review the changes to ``pyproject.toml`` and ``uv.lock``. The exact pin keeps
+Nornir at 3.7.0 until you change it.
+
+With pip
+--------
+
+Activate your test virtual environment, then run the following commands.
+
+.. code-block:: bash
+
+   python -m pip install --upgrade "nornir==3.7.0"
+   python -m pip check
+   python -c "import nornir; print(nornir.__version__)"
+
+If you track dependencies in a requirements file, update the Nornir entry
+there too. Resolve any conflicts reported by ``pip check`` before continuing.
+
+Verify the upgrade
+==================
+
+Run your type checker and tests again. Repeat the read-only task with the
+same inventory and filters. Compare the selected hosts, successful results
+and failures with your earlier run.
+
+Check your installation without connecting to devices
+-----------------------------------------------------
+
+To check Nornir independently of your device plugins, try the example below
+in an empty directory in your project. It works on both 3.6.1 and 3.7.0 and
+uses only local inventory data.
+
+Save this inventory as ``hosts.yaml``.
+
+.. code-block:: yaml
+
+   router1:
+     platform: ios
+   switch1:
+     platform: eos
+
+Save this script as ``check_inventory.py`` in the same directory.
+
+.. code-block:: python
+
+   from nornir import InitNornir
+   from nornir.core.task import Task
+
+
+   def read_platform(task: Task) -> str:
+       return task.host.platform or "unknown"
+
+
+   nr = InitNornir(inventory={"plugin": "SimpleInventory"})
+   results = nr.run(task=read_platform)
+   for name, multi in sorted(results.items()):
+       if multi.failed:
+           raise RuntimeError(f"{name} failed: {multi.result}")
+       print(name, multi.result)
+
+Run ``uv run python check_inventory.py`` or, in your activated virtual
+environment, ``python check_inventory.py``. Both versions should print
+the same two lines.
+
+.. code-block:: text
+
+   router1 ios
+   switch1 eos
+
+If results differ unexpectedly
+------------------------------
+
+Check the imported Nornir version, plugin versions and inventory paths.
+To return to the previous environment, restore the dependency files and
+lockfile you saved. For uv, run ``uv sync --locked`` in the restored project.
+For pip, recreate the virtual environment from your previous requirements.
+Repeat the same checks before running tasks that change devices.
+
+Try the new features when you are ready
+=======================================
+
+* **Follow a run.** In the example above, start a background run with
+  ``handle = nr.submit(task=read_platform)``. Iterate over ``handle.results()``
+  to read each host's result as it finishes. A timeout cannot stop a
+  blocking device call mid-command.
+  See :doc:`../howto/long_running_tasks` for cancellation and time limits.
+* **Run an action across vendors.** An Operation defines one input and
+  output for several platform-specific tasks. The
+  :doc:`Operations guide <../howto/operations>` shows how to retrieve
+  configurations from simulated devices.
+* **Use asyncio.** See :doc:`../howto/async_inventory` for loading your
+  inventory and :doc:`../howto/asyncio_runner` for running async tasks.
+  Close open connections before switching between sync and async modes.
+
+If you tested 3.7.0b1
+=====================
+
+* Annotate progress tasks with ``ResultWithProgress[T]`` or
+  ``AsyncResultWithProgress[T]`` to tell your type checker the final result type.
+* Register implementations directly on the Operation class with
+  ``MyOperation.register(...)``. To run an Operation inside a task, call
+  ``task.run_operation()`` or ``task.arun_operation()``.
+* You can register both a sync and an async task for the same Operation,
+  platform and connection. When both exist, pass ``kind="sync"`` or
+  ``kind="async"`` to ``OperationRegistry.get()``. Omitting ``kind`` in
+  ``deregister()`` removes both. If only one task is registered and it loaded
+  successfully, ``get()`` without a kind returns it even if discovery failed for
+  the other kind. Use ``OperationRegistry.load()`` to check the entire registry.
+  See :doc:`../plugins/index` for details.
+* If an asynchronous close fails or is cancelled, the next connection
+  request opens a new connection. Synchronous close methods run in a
+  worker thread during async cleanup.
+
+See the :doc:`changelog <../changelog/index>` for the full list of changes.
