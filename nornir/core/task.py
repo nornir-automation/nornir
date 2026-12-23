@@ -1072,6 +1072,11 @@ class AggregatedResult(dict[str, MultiResult[T]], Generic[T]):
         """
         return {h: r for h, r in self.items() if r.failed}
 
+    @property
+    def changed(self) -> bool:
+        """If ``True`` at least a host changed the system."""
+        return any([h.changed for h in self.values()])
+
     def raise_on_error(self) -> None:
         """Raise an exception if at least a task failed.
 
