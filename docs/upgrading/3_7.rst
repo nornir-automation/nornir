@@ -30,6 +30,9 @@ same plugins and hosts when you test 3.7.0.
 Type checking
 -------------
 
+To get full support for Nornir 3.7's new type annotations, we recommend
+using the latest version of ``ty`` or ``mypy``.
+
 Your type checker can now infer the result type from a task's return
 annotation. For example, if the task returns ``Result[str]`` or ``str``,
 the checker treats ``multi.result`` as a string. This changes what the
