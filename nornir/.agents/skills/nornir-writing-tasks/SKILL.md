@@ -1,15 +1,15 @@
 ---
 name: nornir-writing-tasks
-description: Use when writing or reviewing Nornir 3.7+ task functions, including return annotations for typed results, Result and AggregatedResult handling, sub-tasks and failed hosts. Triggers on code that imports nornir, defines functions that take a Task argument, calls nr.run() or task.run(), or reads multi.result.
+description: Use when writing or reviewing Nornir 3.7+ tasks, typed results, progress reports, subtasks, Operations or failed hosts. Triggers on nornir.core.task, ResultWithProgress, AggregatedResult, nr.run(), task.run(), run_operation() or multi.result.
 ---
 
 # Writing Nornir tasks
 
 Targets Nornir 3.7.0.
 
-## Give every task a return annotation
+## Type the value returned by each host
 
-In 3.7, the return annotation of a task sets the type of its result. Annotate with `-> Result[T]`, or with a plain type such as `-> str`. Nornir wraps a plain value in a `Result`.
+Write a Python function that takes a `Task` first. Use a plain return annotation such as `-> str` for a value alone. Nornir wraps it in a `Result`. Use `-> Result[T]` when you also need to report changes, an error or other metadata.
 
 ```python
 from dataclasses import dataclass
@@ -28,56 +28,62 @@ def get_facts(task: Task) -> Result[Facts]:
     return Result(host=task.host, result=facts)
 ```
 
-`nr.run(task=get_facts)` then returns `AggregatedResult[Facts]`, and `multi.result` has the type `Facts`. The type checker reports a wrong field name, and the editor completes field names. `task.run()`, `stream()`, `submit()` and the async methods follow the same rule.
-
-These cases keep the type `Any`:
-
-- A task annotated with a bare `Result`.
-- A task without a return annotation, with mypy and ty. Pyright and Pylance infer the type from the body of the task.
-- A generator task (annotated with `Generator`, `Iterator` or their async versions).
-- The elements of a `MultiResult` after the first one, such as `result["host1"][1]`, because they hold the results of sub-tasks.
-
-Prefer a dataclass or a Pydantic model over a dict for structured results, so that the type checker can check field names.
-
-## Check `failed` before reading `result`
-
-The type of `multi.result` is correct only for a host that succeeded. For a failed host, `multi.result` holds the error text. Always check `multi.failed` first:
+Given an initialized Nornir instance `nr`, `nr.run(task=get_facts)` returns `AggregatedResult[Facts]`. Each host has a `MultiResult[Facts]`. Type checkers infer the type of `multi.result` from the task annotation. A task returning `Result[Facts] | None` requires a check for `None` as well.
 
 ```python
 results = nr.run(task=get_facts)
 for name, multi in results.items():
-    if not multi.failed:
-        print(name, multi.result.platform)
+    if multi.failed:
+        print(name, multi[0].exception or multi[0].result)
+        continue
+    print(name, multi.result.platform)
 ```
 
-To read the error text of a failed host, use `multi[0].result`, which is not typed.
+- Check `multi.failed` first. A failed task can put error text in the field typed as the successful result.
+- `multi[0]` holds the parent result. Later entries hold subtask results, possibly of other types. Indexed results are typed as `Result[Any]`.
+- A bare `Result` means `Result[Any]` with a checker that supports type variable defaults. For unannotated tasks, mypy and ty use `Any`. Pyright and Pylance can infer the type from the function body.
+- Prefer separate variables for runs with different result types. If one variable must hold both, annotate it with `AggregatedResult` from `nornir.core.task`.
 
-A task annotated `-> Result[Facts] | None` gives a result typed `Facts | None`. Check for `None` before reading fields.
+## Report progress
 
-## Variables that hold runs of different tasks
+Nornir executes a generator returned by a task, including one created by a helper. To return a generator as data, wrap it in `Result(host=task.host, result=generator)`.
 
-A variable keeps the type of the first run assigned to it. To store runs of tasks with different return types in one variable, list or dict, annotate it with a bare `AggregatedResult`:
+Use the progress annotations from `nornir.core.task` to preserve the final result type. A synchronous generator returns its final `Result`. An async generator must yield it or the final value is `None`.
 
 ```python
-result: AggregatedResult = nr.run(task=backup)
+from nornir.core.task import AsyncResultWithProgress, PartialResult, Result, ResultWithProgress, Task
+
+
+def read_name(task: Task) -> ResultWithProgress[str]:
+    yield PartialResult(host=task.host, result="Reading inventory")
+    return Result(host=task.host, result=task.host.name)
+
+
+async def read_name_async(task: Task) -> AsyncResultWithProgress[str]:
+    yield PartialResult(host=task.host, result="Reading inventory")
+    yield Result(host=task.host, result=task.host.name)
 ```
 
-Do the same when the task comes from a variable or a conditional expression.
+A matching `Generator[PartialResult, None, Result[T]]` annotation also preserves `T`. A general `Iterator` annotation loses that information. Partial results go to streams, handles and the optional processor hook `task_instance_progress`. They do not appear in `MultiResult`.
 
-## Sub-tasks
+## Handle changes and failures
 
-A synchronous task runs sub-tasks with `task.run(...)`. Sub-tasks run in order for a host, while other hosts continue in parallel. An `async def` task awaits async sub-tasks with `await task.arun(...)`. See the `nornir-sync-and-async` skill.
+- For a device change, set `changed` to reflect what happened and include a useful `diff` when available. Keep credentials out of results and logs.
+- Raise an exception or return `Result(host=task.host, failed=True, result=message)` to fail a host. Set `exception=exc` to preserve a caught error. Use `severity_level` to set the severity reported on a result. Setting severity alone does not mark a failure.
+- Use `task.run(task=child)` for a synchronous subtask and `await task.arun(task=child)` for an async one. A failed subtask normally raises `NornirSubTaskError` in the parent. Let cancellation and timeout exceptions propagate.
+- By default, Nornir records failed hosts in `nr.data.failed_hosts` and skips them on later runs. With `raise_on_error=True`, a failed run raises `NornirExecutionError` before updating that set. To retry only those hosts, pass `on_good=False, on_failed=True` to `nr.run()`. Call `nr.data.recover_host(name)` when a host is ready to rejoin normal runs.
 
-## Report changes
+## Run one action across platforms
 
-A task that changes a device returns a `Result` with `changed` and `diff` set, so that `print_result` and other tools can read them.
+Use an Operation when callers need a common input and output across platform-specific tasks. Import `Operation` from `nornir.core.operations` and define an `Operation[Input, Output]` subclass with a unique `name`. Register implementations with `MyOperation.register(platform=..., connection=..., task=...)`. Each task accepts the input as `params` and returns the output model or a `Result` containing it.
 
-## Not covered yet
+- Across the inventory, `nr.run_operation(MyOperation, params, connection=...)` returns a stream. Iterate over `.results()` for final results only. For async tasks, use `async for` with `nr.arun_operation(...).results()`.
+- Inside a task, `task.run_operation(...)` and `await task.arun_operation(...)` return a `MultiResult` for the current host. The connection defaults to the enclosing Operation's connection, then to `core.operation_connection`.
+- You can register a sync and an async task for the same platform and connection. The entry point selects the matching kind. A missing implementation fails only the affected host.
 
-TODO: error handling inside tasks (raise or return a failed `Result`), `severity_level`, and processors. The 3.7 release sources do not change these topics.
+## Documentation
 
-## Sources
-
-- [Processing results tutorial, "Typing the results"](https://nornir.readthedocs.io/en/stable/tutorial/task_results.html#Typing-the-results)
-- [Nornir 3.7.0 release notes](https://github.com/nornir-automation/nornir/releases/tag/v3.7.0)
-- [Typed results pull request #1129](https://github.com/nornir-automation/nornir/pull/1129)
+- [Typed results](https://nornir.readthedocs.io/en/stable/tutorial/task_results.html#Typing-the-results) and [failed hosts](https://nornir.readthedocs.io/en/stable/tutorial/failed_tasks.html)
+- [Reporting progress](https://nornir.readthedocs.io/en/stable/howto/long_running_tasks.html#Report-progress-from-a-task) and [processors](https://nornir.readthedocs.io/en/stable/tutorial/processors.html)
+- [Operations across vendors](https://nornir.readthedocs.io/en/stable/howto/operations.html) and [Operation registration](https://nornir.readthedocs.io/en/stable/plugins/index.html#operations)
+- [Upgrade checks for Nornir 3.7](https://nornir.readthedocs.io/en/stable/upgrading/3_7.html#type-checking)

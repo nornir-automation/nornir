@@ -1,18 +1,123 @@
 Changelog
 ==========
 
-Unreleased
-----------
+3.7.0 - December 23, 2026
+-------------------------
 
-- Operations can register one synchronous and one asynchronous task for the same
-  platform and connection. Runs select the task by execution mode. Package entry
-  points can declare the mode with a ``.sync`` or ``.async`` suffix.
-  ``Registration.kind`` is now an ``OperationKind`` enum member. Registry lookup and
-  removal accept a ``kind`` filter. Lookup without a filter raises
-  ``OperationAmbiguousRegistrationError`` when both kinds are registered.
-  ``OperationNotRegisteredError`` and ``OperationAlreadyRegisteredError`` name the kind
-  in their message and in a new ``kind`` attribute (#1089)
+You can keep your existing synchronous tasks, inventory and plugins.
+``ThreadedRunner`` remains the default. The entries below cover changes
+since 3.6.1, including the alpha and beta releases.
 
+**Python support.** Nornir 3.7.0 supports Python 3.10 through 3.15. This is
+the last release to support Python 3.10. The next release requires Python
+3.11 or later (#1136).
+
+Follow a run and control how long it takes
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Use ``nr.stream()`` to follow a run as it happens. Call ``results()`` on the
+  stream to read only the final result of each host. Tasks can report progress
+  by yielding ``PartialResult`` objects. Processors can receive them through the
+  optional ``task_instance_progress`` hook (#1086, #1113, #1115).
+- Start a background run with ``nr.submit()`` on ``ThreadedRunner``. The handle
+  lets you read results in completion order, check progress, request cancellation
+  and get the usual ``AggregatedResult``. ``SerialRunner`` supports streaming only.
+  The asyncio equivalents are ``astream()`` and ``asubmit()`` (#1086, #1113).
+- Set ``per_host_timeout`` for each host and ``timeout`` for the whole run, in
+  seconds, under ``runner.options`` or on the runner. Override them for one
+  stream or background run with ``run_options``. Interrupted hosts report
+  ``TaskCancelledError`` or ``TaskTimeoutError``, both subclasses of
+  ``BaseException``. Timeout messages identify the applicable deadline even
+  when a task has yet to start (#1086, #1142).
+- Synchronous tasks respond to cancellation at ``task.checkpoint()``, at a
+  ``yield`` or at a subtask boundary. A blocking call can continue past a
+  deadline. Async tasks can be interrupted at an awaited call (#1086).
+
+Check task results in your editor
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- A task annotated with ``Result[T]`` or a plain return type ``T`` gives
+  ``AggregatedResult[T]`` from ``nr.run()`` and ``MultiResult[T]`` from
+  ``task.run()``. This also works for async calls, streams and background runs.
+  Check ``multi.failed`` before reading ``multi.result``. The type describes
+  success even when the value contains error text (#1089, #1115, #1129).
+- Annotate progress tasks with ``ResultWithProgress[T]`` or
+  ``AsyncResultWithProgress[T]`` from ``nornir.core.task``. A synchronous
+  generator can return the final ``Result``. An async generator must yield it
+  or the final value is ``None``. Other generator annotations generally keep
+  ``Any`` (#1135).
+- Type checkers may flag new errors in existing code. Give a variable that
+  holds results of different types the annotation ``AggregatedResult``.
+  A bare ``Result`` means ``Result[Any]`` with type checkers that support
+  type variable defaults (PEP 696). Older checkers may require the explicit
+  type parameter in strict mode (#1129).
+
+Run one action across vendors
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Define an ``Operation`` with a common input and output and register ordinary
+  tasks for each platform and connection. ``nr.run_operation()`` selects the
+  synchronous task for each host. ``nr.arun_operation()`` selects the async
+  task. Both return streams. Use ``submit_operation()`` or
+  ``asubmit_operation()`` for background runs. A missing implementation or
+  an invalid output fails only the affected host (#1089, #1115).
+- Set a default connection with ``core.operation_connection``. A connection's
+  platform overrides the host's platform. Pass an input object, a mapping or
+  a function that builds the input for each host. Use ``task.run_operation()``
+  or ``task.arun_operation()`` to call another Operation on the same host
+  (#1089, #1137).
+- Register implementations with ``Operation.register()`` for static type
+  checking, with ``OperationRegistry.register()`` or through package entry
+  points. List available implementations with ``OperationRegistry.operations()``.
+  The ``nornir.plugins.operation_tasks`` group accepts optional ``.sync`` and
+  ``.async`` suffixes. When both kinds exist, specify ``kind`` on lookup.
+  Removing a registration without a kind removes both (#1089, #1137, #1143).
+- Operation errors identify the host, platform, connection and selected task
+  when known. Use ``OperationUnsupportedInputError`` for an unsupported field
+  and ``OperationDeviceRejectedError`` for a device rejection. Other exceptions
+  can carry the same context in a traceback note on Python 3.11 and later.
+  Input and output errors now name the expected input or the qualified task
+  where applicable (#1137, #1142).
+
+Use asyncio for tasks and inventory
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+- Choose ``AsyncioRunner`` and call ``await nr.arun()`` to run ``async def`` tasks
+  on an existing event loop. Connection plugins can support synchronous calls,
+  asyncio or both. A connection stays in the mode that opened it. Close it
+  before switching modes to avoid ``ConnectionModeMismatchError``
+  (#1085, #1111, #1119).
+- Load inventory with ``await AInitNornir(...)``. Existing synchronous inventory
+  plugins and transforms run in a worker thread. Async transforms run once per
+  host in inventory order. Plugins can register through
+  ``nornir.plugins.capability_inventory`` and
+  ``nornir.plugins.async_transform_function`` (#1087, #1112, #1123).
+- Concurrent ``aget_connection()`` calls for the same host and connection name
+  share an in-progress open. Cancelling a waiting call no longer produces a
+  spurious error log if the open fails (#1119, #1142).
+- Async cleanup removes a connection from the host before closing it. A failed
+  or cancelled close leaves the next request free to open a new connection.
+  Synchronous close methods run in a worker thread during async cleanup (#1140).
+
+For plugin authors
+~~~~~~~~~~~~~~~~~~
+
+- Existing synchronous contracts remain valid. To add streaming or progress
+  support, implement the optional ``StreamingRunner``, ``AsyncStreamingRunner``
+  or ``ProgressProcessor`` protocols (#1086, #1113).
+- Register a connection plugin that supports sync, asyncio or both through
+  ``nornir.plugins.capability_connections``. Use ``Host.connection_mode()``
+  to check the mode of an open connection. Nornir checks both sets of methods
+  on a dual-mode plugin before opening it asynchronously (#1085, #1140).
+- Publish Operations in ``nornir.plugins.operations`` and their tasks in
+  ``nornir.plugins.operation_tasks``. Nornir discovers them on first use
+  or listing. An implementation that fails to load affects the hosts that
+  need it (#1089, #1115).
+- ``Registration.kind`` is an ``OperationKind`` enum member. Looking up a task
+  without a kind raises ``OperationAmbiguousRegistrationError`` when both kinds
+  are registered and neither has a recorded failure.
+  ``OperationNotRegisteredError`` and ``OperationAlreadyRegisteredError``
+  include the kind in the message and the ``kind`` attribute (#1143).
 - ``OperationRegistry.register(..., replace=True)`` clears import failures from
   three-part Operation task entry points for the same Operation, platform and connection
   when discovery could not determine the kind (#1143).
@@ -22,172 +127,26 @@ Unreleased
   for an Operation name before failures for individual tasks (#1143).
 - ``OperationNotRegisteredError`` labels each available task with its execution kind
   (#1143).
+- ``OperationError.operation`` accepts ``None`` so a task can leave the Operation
+  name for Nornir to supply. Each host gets a copy of the exception with its
+  own context when possible. Copying and pickling an ``OperationError`` preserve
+  attributes and slots without calling the subclass constructor (#1137).
 
-- Fixed, relative to 3.7.0b1 (#1142):
+Other changes
+~~~~~~~~~~~~~
 
-  - ``OperationOutputError.task_name`` holds the module and the qualified name of the
-    task, as on every other ``OperationError``. It held the name of the task without
-    the module. The message of the error is unchanged.
-  - The message of ``TaskTimeoutError`` names the per-host timeout for a host whose
-    per-host deadline passed before its task began. It named the run timeout.
-  - The ``OperationInputError`` raised by ``Task.run_operation`` and
-    ``Task.arun_operation`` for an input of the wrong type no longer offers a callable,
-    which these methods do not accept. The same applies when a ``params`` callable
-    returns a value of the wrong type.
-  - ``Host.aget_connection`` no longer makes Python 3.14 log "exception in shielded
-    future" when a call that waits for a connection to open is cancelled and the open
-    then fails.
-- Changed how asynchronous cleanup closes connections, relative to 3.7.0b1 (#1140):
-
-  - ``Host.aclose_connection`` removes a connection from the host before it closes it,
-    as ``Host.close_connection`` does. A connection whose close fails or is cancelled
-    is no longer kept for a retry: the next ``get_connection`` or ``aget_connection``
-    opens a new connection.
-  - A synchronous ``close``, for a legacy plugin or a connection opened in sync mode,
-    runs in a worker thread during asynchronous cleanup and no longer blocks the event
-    loop. That thread is usually not the one that ran ``open``.
-  - ``Host.aopen_connection`` checks the synchronous methods of a plugin that declares
-    both modes before it calls ``aopen``, not after.
-- Operations, after the first catalog of Operations was written outside the core (#1137):
-
-  - ``Operation.register(platform=..., connection=..., task=...)`` registers a task from
-    the Operation class, for example ``GetConfig.register(...)``. A type checker compares
-    the task with the models of the Operation: the task must accept the input model as
-    ``params`` and return the output model or a ``Result`` that holds it.
-    ``OperationRegistry.register`` is unchanged.
-  - ``Task.run_operation`` and ``Task.arun_operation`` run an Operation from within a
-    task, for the host of the task. The connection defaults to the one of the Operation
-    that runs, then to ``core.operation_connection``. One task can then implement an
-    Operation for every platform from the Operations of its steps.
-  - Added ``OperationUnsupportedInputError(field, reason)`` and
-    ``OperationDeviceRejectedError(device_output)`` to ``nornir.core.exceptions``, for a
-    task that cannot do what an input field asks, and for a device that rejects the
-    action.
-  - A task can raise an ``OperationError`` with ``None`` as the name of the Operation:
-    Nornir sets the name of the Operation that runs. ``OperationError.operation`` is
-    therefore typed ``str | None``, which a type checker can report in code that passed
-    with 3.7.0b1.
-  - Nornir adds context to exceptions raised by an Operation task or returned in its
-    failed result. It copies the exception so each host gets its own context. If a
-    custom exception cannot be copied or annotated, its original failure is recorded.
-    An ``OperationError`` has the attributes ``host_name``, ``platform``,
-    ``connection`` and ``task_name``; ``task_name`` is the module and the qualified name
-    of the task selected for the host. Each one is ``None`` when it is not known. The
-    message of ``OperationUnsupportedInputError`` and of ``OperationDeviceRejectedError``
-    contains the host, the platform and the task. An error of another class gets a note
-    with the same information, printed below its traceback by Python 3.11 and later.
-  - Copy and pickle restore the instance dictionary and slots of an
-    ``OperationError`` without calling its subclass constructor. The stored values
-    must support the requested operation.
-- Python 3.10 reached end of life in October 2026. This is the last release of Nornir that
-  supports Python 3.10; the next release requires Python 3.11 or later (#1136)
-- Added ``ResultWithProgress[T]`` and ``AsyncResultWithProgress[T]`` to
-  ``nornir.core.task``: return annotations for tasks that report progress. They stand for
-  ``Generator[PartialResult, None, Result[T]]`` and
-  ``AsyncGenerator[PartialResult | Result[T], None]``. ``Nornir.run``, ``arun``,
-  ``stream``, ``submit``, ``astream``, ``asubmit``, ``Task.run`` and ``Task.arun`` type
-  the result of such a task as ``T``, for type checkers only. This also applies to a task
-  annotated with the ``Generator`` type that ``ResultWithProgress[T]`` stands for, which
-  was typed as ``Any`` in 3.7.0b1, so type checkers can report errors in code that passed
-  before. Other generator tasks keep ``Any``, because they can end by yielding a
-  ``Result`` of any type. Type checkers do not check that an ``async def`` task yields its
-  final ``Result``: a task that ends without one records ``None`` as its result (#1135)
-- The ``nornir`` package now includes agent skills for coding agents, in
-  ``nornir/.agents/skills/``: ``nornir-writing-tasks``, ``nornir-sync-and-async`` and
-  ``nornir-choosing-connection-plugins``. Install them with ``uvx library-skills``. See
-  "Installing the Nornir agent skills" in the how-to guides (#1139).
-
-3.7.0b1 - November 25, 2026
----------------------------
-
-- Added Operations: an action defined once with a typed input and a typed output, and
-  implemented by plain tasks for each platform and connection. Define one by subclassing
-  ``Operation[In, Out]`` and setting ``name``; register implementations with
-  ``OperationRegistry.register`` or through the ``nornir.plugins.operations`` and
-  ``nornir.plugins.operation_tasks`` entry-point groups, which are loaded the first time
-  an Operation is run or listed. A package that cannot be loaded affects only the hosts
-  of the platforms it implements, and two classes with the same name affect only that
-  Operation; the error is raised when it is run. ``Nornir.run_operation``, ``submit_operation``, ``arun_operation`` and
-  ``asubmit_operation`` run an Operation across the inventory: each host runs the task
-  registered for the platform of the connection (the ``platform`` of the connection in
-  ``connection_options``, or the host's platform), its result holds an instance of the
-  output model, and a host with no registered task or an output of the wrong type fails
-  on its own. ``params`` accepts an input, a mapping of its fields, or a function that
-  builds the input of each host, which may be an ``async def`` on the asynchronous entry
-  points. The new ``core.operation_connection`` setting gives the default connection.
-  ``OperationRegistry.operations()`` lists the known Operations, their implementations and
-  where each was registered from (#1089)
-- ``Result``, ``RunStream``, ``RunHandle``, ``AsyncRunStream`` and ``AsyncRunHandle``
-  are now generic in the type of ``result``, for type checkers only. A bare ``Result``
-  still means ``Result[Any]``, so existing annotations keep passing strict type checks
-  with a type checker that supports type variable defaults (PEP 696). Older type checkers
-  in strict mode report a bare ``Result`` as missing its type parameter.
-  ``RunStream`` and ``AsyncRunStream`` gained ``results()``, which yields only the final
-  result of each host (#1089)
-- The result of a plain task is now typed from the task's return annotation, for type
-  checkers only. ``Nornir.run``, ``arun``, ``stream``, ``submit``, ``astream``,
-  ``asubmit``, ``Task.run`` and ``Task.arun`` return ``AggregatedResult[T]``,
-  ``MultiResult[T]`` or a run object typed with ``T``, where ``T`` is the type in
-  ``Result[T]`` or the plain type the task returns. ``AggregatedResult`` and
-  ``MultiResult`` are now generic, and ``MultiResult.result`` is typed. A task annotated
-  ``Result[T] | None`` gives ``T | None``. Tasks annotated with a bare ``Result`` and
-  generator tasks, annotated with ``Generator`` or ``Iterator`` or their asynchronous
-  versions, keep ``Any``. mypy and ty also keep ``Any`` for a task without a return
-  annotation, while Pyright types its result from the return type it works out from the
-  body of the task. Nothing changes at runtime, but type checkers can report errors in code
-  that passed before: a variable that holds runs of tasks with different return types
-  needs the annotation ``AggregatedResult``, and the result of a failed host, which holds
-  the error text, is typed as if the task succeeded. mypy 2.x is recommended (#1129)
-- Added opt-in entry points for long-running work: ``Nornir.submit`` and
-  ``Nornir.asubmit`` start a run in the background and return a handle that yields each
-  host's final result as it finishes, reports progress, cancels the run and returns the
-  usual ``AggregatedResult``; ``Nornir.stream`` and ``Nornir.astream`` yield the
-  events of a run as they happen. Runs can be cancelled, and runners accept a per-host
-  deadline (``per_host_timeout``) and a run deadline (``timeout``), also under
-  ``runner.options`` or per run with ``run_options``. Every host ends with one final
-  result; cancelled and timed-out hosts carry ``TaskCancelledError`` or
-  ``TaskTimeoutError``, which subclass ``BaseException``. Cancellation is delivered at
-  ``Task.checkpoint()``, at each ``yield`` and at the start of each subtask on
-  ``SerialRunner`` and ``ThreadedRunner``, and at the awaited call on ``AsyncioRunner``.
-  Tasks report progress by yielding ``PartialResult`` objects, which processors receive
-  through the optional ``task_instance_progress`` hook. New optional protocols
-  ``StreamingRunner``, ``AsyncStreamingRunner`` and ``ProgressProcessor`` sit next to
-  the existing contracts, which are unchanged (#1086)
-- A task that contains ``yield`` now runs as a progress-reporting task. Previously its
-  body never ran: its generator object was stored as the result and the host was
-  reported as successful (#1086)
-- Added ``AInitNornir``, the asynchronous counterpart of ``InitNornir``, for applications
-  that already run an event loop: ``nr = await AInitNornir(...)`` takes the same
-  arguments and returns the same ``Nornir`` object without blocking the loop. Existing
-  inventory plugins and synchronous transform functions run in a worker thread. Added a
-  capability-aware inventory plugin contract and registry
-  (``nornir.plugins.capability_inventory``) for plugins that load synchronously,
-  asynchronously, or both, and async transform functions
-  (``nornir.plugins.async_transform_function``), which ``AInitNornir`` awaits once per
-  host in inventory order. A plugin can keep its ``nornir.plugins.inventory`` entry
-  point under the same name and class for older Nornir releases. Only the entry points
-  named in the configuration are loaded from the two new groups (#1087, #1123)
-- ``InitNornir`` now raises ``TransformFunctionNotSyncError`` for a transform function
-  defined with ``async def``, before the inventory is loaded. Previously the transform
-  was never run and the hosts were left unchanged, with only a "coroutine was never
-  awaited" warning (#1087)
-- Added opt-in native asyncio task dispatch through ``AsyncioRunner`` and ``Nornir.arun``,
-  a capability-aware connection plugin contract and registry for synchronous, asyncio,
-  and dual-mode plugins, and asynchronous connection cleanup. A connection is bound to
-  the mode that opened it, reported by ``Host.connection_mode``; using it from the other
-  mode raises ``ConnectionModeMismatchError``. Existing synchronous
-  runners and legacy connection plugins remain compatible, with ``ThreadedRunner`` still
-  the default. The synchronous ``Nornir.run`` and ``Task.run`` entry points now reject
-  coroutine tasks with ``AsyncTaskOnSyncRunError`` instead of treating an un-awaited
-  coroutine as a successful result. An error escaping one host, such as a processor
-  raising, lets the other hosts finish before it is raised, as with ``ThreadedRunner``,
-  and a ``CancelledError`` raised inside a task fails only that host. Concurrent
-  ``aget_connection`` calls for a name that is still opening share that open. The
-  connection errors also derive from ``ConnectionException`` (#1085, #1111, #1119)
-- ``Host.close_connections`` now attempts every connection and raises the first error
-  after the last attempt, instead of stopping at the first connection it cannot close.
-  ``Host.close_connections`` and ``Host.aclose_connections`` log every later error at
-  ``ERROR`` level, so no failure is lost (#1111)
+- ``Nornir.run()`` and ``Task.run()`` raise ``AsyncTaskOnSyncRunError`` for
+  async tasks. ``InitNornir`` raises ``TransformFunctionNotSyncError`` for async
+  inventory transforms. Previously those functions could go unexecuted
+  (#1085, #1087).
+- A task that returns a generator now runs as a progress task. To return the
+  generator itself as data, wrap it in a ``Result`` (#1086).
+- ``Host.close_connections()`` tries every connection before raising the first
+  error. Both synchronous and asynchronous cleanup log subsequent errors
+  (#1111).
+- The package includes three optional coding agent skills for writing tasks,
+  choosing runners and selecting connection plugins. Install them with
+  ``uvx library-skills`` (#1139).
 
 3.6.1 - October 30, 2026
 ------------------------

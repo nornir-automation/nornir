@@ -45,7 +45,7 @@ to::
       data:
         site: cmh
 
-See `the inventory tutorial <../tutorials/intro/inventory.ipynb>`_ for more information on how to structure inventory data.
+See :doc:`the inventory tutorial <../tutorial/inventory>` for examples of how to structure inventory data.
 
 Changed to path importing ``InitNornir``
 ----------------------------------------
