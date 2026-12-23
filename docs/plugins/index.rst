@@ -174,9 +174,11 @@ Nornir loads both groups the first time an Operation is run or listed. An entry 
 cannot replace a task that is already registered for the same Operation, platform,
 connection and kind: the conflict is reported as ``OperationAlreadyRegisteredError`` on
 the hosts that select a task of that kind. An entry point that breaks one of the naming rules is
-reported as ``OperationEntryPointError`` when the Operation it names is run. To replace
-a registration, call ``OperationRegistry.register(..., replace=True)``. It replaces only
-the task of the same kind.
+reported as ``OperationEntryPointError`` when the Operation it names is run. Call
+``OperationRegistry.register(..., replace=True)`` to replace the task of the same kind.
+This also clears an import failure from a three-part declaration for the same Operation,
+platform and connection if discovery could not determine the kind. A three-part
+declaration can still supply a task of the other kind if it loads successfully.
 
 Processors
 ----------

@@ -56,6 +56,7 @@ def operation_registry() -> Iterator[type[OperationRegistry]]:
         registrations = dict(OperationRegistry._registrations)
         failures = {scope: list(found) for scope, found in OperationRegistry._failures.items()}
         overridden = set(OperationRegistry._overridden)
+        replaced = set(OperationRegistry._replaced)
         loaded = OperationRegistry._loaded
         OperationRegistry._registrations.clear()
         OperationRegistry._loaded = True
@@ -69,6 +70,8 @@ def operation_registry() -> Iterator[type[OperationRegistry]]:
         OperationRegistry._failures.update(failures)
         OperationRegistry._overridden.clear()
         OperationRegistry._overridden.update(overridden)
+        OperationRegistry._replaced.clear()
+        OperationRegistry._replaced.update(replaced)
         OperationRegistry._loaded = loaded
 
 

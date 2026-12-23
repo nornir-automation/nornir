@@ -13,6 +13,10 @@ Unreleased
   ``OperationNotRegisteredError`` and ``OperationAlreadyRegisteredError`` name the kind
   in their message and in a new ``kind`` attribute (#1089)
 
+- ``OperationRegistry.register(..., replace=True)`` clears import failures from
+  three-part Operation task entry points for the same Operation, platform and connection
+  when discovery could not determine the kind (#1143).
+
 - Fixed, relative to 3.7.0b1 (#1142):
 
   - ``OperationOutputError.task_name`` holds the module and the qualified name of the

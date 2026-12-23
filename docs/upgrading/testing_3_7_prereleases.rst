@@ -285,8 +285,10 @@ publish both implementations in ``pyproject.toml``.
 
 A local replacement or removal protects the affected kind. Discovery skips protected
 four-part declarations. A three-part declaration is still imported if either kind
-needs discovery. If that import fails before the kind is known, the failure applies
-to every unprotected kind. A failure scoped to one kind leaves the other kind usable.
+needs discovery. If that import fails before the kind is known, the failure applies to
+every unprotected kind unless a local task registers with ``replace=True``. That
+replacement clears this unknown-kind failure for the whole platform and connection.
+A failure scoped to one kind leaves the other kind usable.
 Use ``OperationRegistry.load()`` or ``OperationRegistry.operations()`` to check the
 entire registry for discovery errors.
 

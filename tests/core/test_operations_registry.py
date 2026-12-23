@@ -6,6 +6,7 @@ import sys
 import textwrap
 import threading
 import time
+from asyncio import run
 from concurrent.futures import ThreadPoolExecutor
 from functools import partial
 from typing import TYPE_CHECKING, Any, TypedDict, TypeVar
@@ -19,6 +20,7 @@ from nornir.core.exceptions import (
     OperationContractNotFoundError,
     OperationEntryPointError,
     OperationNotRegisteredError,
+    SyncTaskOnAsyncRunError,
 )
 from nornir.core.operations import (
     OPERATION_TASKS_GROUP,
@@ -27,7 +29,7 @@ from nornir.core.operations import (
     OperationRegistry,
     RegistrationSource,
 )
-from nornir.plugins.runners import SerialRunner
+from nornir.plugins.runners import AsyncioRunner, SerialRunner
 from tests.core.operations_helpers import (
     DualModeTasks,
     GetConfig,
@@ -858,14 +860,76 @@ def test_legacy_protection_before_import(
             OperationRegistry.get(*TASK_KEY, kind="sync")
     else:
         assert OperationRegistry.get(*TASK_KEY, kind="sync").task is ios_get_config
-    if broken and protected < 2:
+    if broken and protected == 0:
         with pytest.raises(OperationEntryPointError, match="missing_async"):
+            OperationRegistry.get(*TASK_KEY, kind="async")
+    elif broken and protected == 1:
+        OperationRegistry.load()
+        with pytest.raises(OperationNotRegisteredError):
             OperationRegistry.get(*TASK_KEY, kind="async")
     else:
         async_ = OperationRegistry.get(*TASK_KEY, kind="async")
         assert async_.task is aios_get_config
         assert async_.source.kind == ("call" if protected == 2 else "entry_point")
     assert attempts == ([] if protected == 2 else [TASK_ENTRY_POINT])
+
+
+@pytest.mark.parametrize("with_declared_failure", [False, True])
+def test_replace_after_discovery_clears_only_unknown_kind_failures(
+    site: Path, with_declared_failure: bool
+) -> None:
+    dist = "ops_unknown_kind"
+    declarations = {TASK_ENTRY_POINT: f"{dist}:missing"}
+    if with_declared_failure:
+        declarations[f"{TASK_ENTRY_POINT}.async"] = f"{dist}:missing_async"
+    make_distribution(
+        site,
+        dist,
+        dist,
+        TASK_ALIASES,
+        {OPERATION_TASKS_GROUP: declarations},
+    )
+    start_loading()
+    with pytest.raises(OperationEntryPointError, match="missing"):
+        OperationRegistry.get(*TASK_KEY, kind="sync")
+
+    local = GetConfig.register(
+        platform="ios", connection="napalm", task=ios_get_config, replace=True
+    )
+
+    assert OperationRegistry.get(*TASK_KEY, kind="sync") is local
+    if with_declared_failure:
+        with pytest.raises(OperationEntryPointError, match="missing_async"):
+            OperationRegistry.get(*TASK_KEY, kind="async")
+        with pytest.raises(OperationEntryPointError, match="missing_async"):
+            OperationRegistry.load()
+    else:
+        with pytest.raises(OperationNotRegisteredError):
+            OperationRegistry.get(*TASK_KEY, kind="async")
+        assert OperationRegistry.get(*TASK_KEY) is local
+        OperationRegistry.load()
+
+
+def test_async_run_reports_sync_only_after_replacing_a_broken_entry_point(site: Path) -> None:
+    dist = "ops_unknown_kind"
+    make_distribution(
+        site,
+        dist,
+        dist,
+        TASK_ALIASES,
+        {OPERATION_TASKS_GROUP: {TASK_ENTRY_POINT: f"{dist}:missing"}},
+    )
+    start_loading()
+    with pytest.raises(OperationEntryPointError, match="missing"):
+        OperationRegistry.load()
+    GetConfig.register(platform="ios", connection="napalm", task=ios_get_config, replace=True)
+
+    async def scenario() -> None:
+        nr = make_nornir(AsyncioRunner(), {"switch": "ios"}, "napalm")
+        result = await nr.arun_operation(GetConfig).result()
+        assert isinstance(result["switch"].exception, SyncTaskOnAsyncRunError)
+
+    run(scenario())
 
 
 @pytest.mark.parametrize("explicit", [False, True])
@@ -910,7 +974,7 @@ def test_override_during_import(
                 )
         finally:
             resume.set()
-        if broken and not explicit:
+        if broken and not explicit and not replace:
             with pytest.raises(OperationEntryPointError, match="missing_sync"):
                 future.result(timeout=5)
         else:
@@ -921,7 +985,11 @@ def test_override_during_import(
     else:
         with pytest.raises(OperationNotRegisteredError):
             OperationRegistry.get(*TASK_KEY, kind="sync")
-    expected = OperationEntryPointError if broken and not explicit else OperationNotRegisteredError
+    expected = (
+        OperationEntryPointError
+        if broken and not explicit and not replace
+        else OperationNotRegisteredError
+    )
     with pytest.raises(expected):
         OperationRegistry.get(*TASK_KEY, kind="async")
 
@@ -1233,10 +1301,10 @@ def test_replace_overrides_a_task_whose_package_failed_to_load(site: Path) -> No
 
     key = ("get_config", "junos", "napalm")
     assert OperationRegistry.get(*key, kind="sync").task is junos_get_config
-    with pytest.raises(OperationEntryPointError, match="ops_get_config_junos"):
+    with pytest.raises(OperationNotRegisteredError):
         OperationRegistry.get(*key, kind="async")
-    with pytest.raises(OperationEntryPointError, match="ops_get_config_junos"):
-        OperationRegistry.get(*key)
+    assert OperationRegistry.get(*key).task is junos_get_config
+    OperationRegistry.load()
 
 
 def test_a_registration_that_conflicts_with_a_package_fails_only_its_key(site: Path) -> None:

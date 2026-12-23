@@ -231,7 +231,9 @@ class Operation(Generic[InT, OutT]):
                 inventory, or the host's ``platform``
             connection: Name of the connection the task uses
             task: The task, or its ``async def`` form
-            replace: Override the task or package failure for the inferred kind
+            replace: Override the task or package failure for the inferred kind. Also
+                clear failures recorded before the kind of an unsuffixed entry point
+                could be determined.
 
         Returns:
             The registration.
@@ -323,6 +325,7 @@ def _task_kind(task: Callable[..., Any]) -> OperationKind:
     return OperationKind.ASYNC if _is_async_task(task) else OperationKind.SYNC
 
 
+_TaskKey: TypeAlias = tuple[str, str, str]
 _RegistrationKey: TypeAlias = tuple[str, str, str, OperationKind]
 
 
@@ -353,6 +356,12 @@ class Registration:
 class _RegistrationState:
     registration: Registration | None
     failure: OperationError | None
+
+
+@dataclass(frozen=True)
+class _RecordedFailure:
+    error: OperationError
+    unknown_kind: bool = False
 
 
 @dataclass(frozen=True)
@@ -433,9 +442,11 @@ class OperationRegistry:
     _contracts: ClassVar[dict[str, type[Operation[Any, Any]]]] = {}
     _registrations: ClassVar[dict[_RegistrationKey, Registration]] = {}
     # Failures in discovery order, scoped to an Operation name or an implementation key.
-    _failures: ClassVar[dict[str | _RegistrationKey, list[OperationError]]] = {}
+    _failures: ClassVar[dict[str | _RegistrationKey, list[_RecordedFailure]]] = {}
     # Keys set by register(replace=True) or deregister(): the entry points skip them.
     _overridden: ClassVar[set[_RegistrationKey]] = set()
+    # Replacements also suppress failures from entry points whose kind could not be determined.
+    _replaced: ClassVar[set[_TaskKey]] = set()
     _loaded: ClassVar[bool] = False
     # The thread that imports the entry points, so a lookup made by an imported module
     # does not import them a second time.
@@ -464,6 +475,8 @@ class OperationRegistry:
         does not have to be defined yet. The entry points are not loaded, so a module
         can call this while it is imported. With ``replace``, the key is protected even
         if the registration is reused, and recorded failures for that key are cleared.
+        If an unsuffixed entry point failed before its kind could be determined, its
+        failure is cleared for both kinds. Discovery can still load a task of the other kind.
 
         Arguments:
             operation: Name of the Operation
@@ -472,7 +485,8 @@ class OperationRegistry:
             connection: Name of the connection the task uses
             task: The task: ``def task(task: Task, params: In) -> Out | Result[Out]``, or
                 its ``async def`` form
-            replace: Override the task or package failure for the inferred kind
+            replace: Override the task or package failure for the inferred kind, and
+                clear failures from entry points whose kind could not be determined
 
         Returns:
             The registration.
@@ -500,6 +514,20 @@ class OperationRegistry:
             if replace:
                 cls._overridden.add(key)
                 cls._failures.pop(key, None)
+                scope = key[:3]
+                cls._replaced.add(scope)
+                other_kind = (
+                    OperationKind.ASYNC if kind is OperationKind.SYNC else OperationKind.SYNC
+                )
+                other_key = (*scope, other_kind)
+                if other_key in cls._failures:
+                    failures = [
+                        failure for failure in cls._failures[other_key] if not failure.unknown_kind
+                    ]
+                    if failures:
+                        cls._failures[other_key] = failures
+                    else:
+                        del cls._failures[other_key]
             return stored
 
     @classmethod
@@ -620,7 +648,9 @@ class OperationRegistry:
     def _state(cls, key: _RegistrationKey) -> _RegistrationState:
         # Called with the state lock held.
         failures = cls._failures.get(key)
-        return _RegistrationState(cls._registrations.get(key), failures[0] if failures else None)
+        return _RegistrationState(
+            cls._registrations.get(key), failures[0].error if failures else None
+        )
 
     @classmethod
     def contract(cls, name: str) -> type[Operation[Any, Any]]:
@@ -698,7 +728,7 @@ class OperationRegistry:
         with cls._lock:
             failures = next(iter(cls._failures.values()), None)
         if failures:
-            failure = _copy_error(failures[0])
+            failure = _copy_error(failures[0].error)
             raise failure
 
     @classmethod
@@ -713,14 +743,14 @@ class OperationRegistry:
         with cls._lock:
             failures = cls._failures.get(name)
         if failures:
-            failure = _copy_error(failures[0])
+            failure = _copy_error(failures[0].error)
             raise failure
 
     @classmethod
     def _record_failure(cls, operation: str, failure: OperationError) -> None:
         """Record a shared failure for an Operation name."""
         with cls._lock:
-            cls._failures.setdefault(operation, []).append(failure)
+            cls._failures.setdefault(operation, []).append(_RecordedFailure(failure))
 
     @classmethod
     def _load_entry_points(cls) -> None:
@@ -787,7 +817,11 @@ class OperationRegistry:
         try:
             registration = cls._load_task(entry_point, operation, platform, connection)
         except Exception as e:  # noqa: BLE001 - any import error is recorded
-            cls._record_task_failure(keys, cls._import_error(operation, entry_point, e))
+            cls._record_task_failure(
+                keys,
+                cls._import_error(operation, entry_point, e),
+                unknown_kind=declared_kind is None,
+            )
             return
         if declared_kind is not None and registration.kind is not declared_kind:
             cls._record_task_failure(
@@ -813,12 +847,19 @@ class OperationRegistry:
 
     @classmethod
     def _record_task_failure(
-        cls, keys: tuple[_RegistrationKey, ...], failure: OperationError
+        cls,
+        keys: tuple[_RegistrationKey, ...],
+        failure: OperationError,
+        *,
+        unknown_kind: bool = False,
     ) -> None:
         with cls._lock:
+            if unknown_kind and keys[0][:3] in cls._replaced:
+                return
+            recorded = _RecordedFailure(failure, unknown_kind)
             for key in keys:
                 if key not in cls._overridden:
-                    cls._failures.setdefault(key, []).append(failure)
+                    cls._failures.setdefault(key, []).append(recorded)
 
     @classmethod
     def _try_load_contract(cls, entry_point: importlib.metadata.EntryPoint) -> None:
@@ -925,6 +966,7 @@ class OperationRegistry:
             cls._registrations.clear()
             cls._failures.clear()
             cls._overridden.clear()
+            cls._replaced.clear()
             cls._loaded = False
 
 
