@@ -234,8 +234,8 @@ def test_host_with_unregistered_platform_or_no_platform_fails_alone(
     assert panos.host_name == "fw1"
     assert str(panos) == (
         "no sync task registered for operation 'get_config' on platform 'panos' with connection "
-        "'napalm' (host 'fw1'). Registered for 'get_config', sync or async: eos.napalm, "
-        "ios.napalm, junos.napalm."
+        "'napalm' (host 'fw1'). Registered for 'get_config', sync or async: eos.napalm (sync), "
+        "ios.napalm (sync), junos.napalm (sync)."
     )
     no_platform = found["x1"]
     assert isinstance(no_platform, OperationNotRegisteredError)
@@ -653,7 +653,7 @@ def test_sync_dispatch_selects_the_kind_for_the_connection_platform(
             assert error.connection == "scrapli"
 
 
-def test_missing_sync_registration_lists_each_platform_and_connection_once() -> None:
+def test_missing_sync_registration_lists_available_kinds() -> None:
     tasks = DualModeTasks()
     GetConfig.register(platform="eos", connection="scrapli", task=tasks.sync)
     GetConfig.register(platform="eos", connection="scrapli", task=tasks.async_)
@@ -667,7 +667,11 @@ def test_missing_sync_registration_lists_each_platform_and_connection_once() -> 
     error = result["router"].exception
     assert isinstance(error, OperationNotRegisteredError)
     assert (error.host_name, error.platform, error.connection) == ("router", "junos", "scrapli")
-    assert error.registered == ("eos.napalm", "eos.scrapli")
+    assert error.registered == (
+        "eos.napalm (sync)",
+        "eos.scrapli (async)",
+        "eos.scrapli (sync)",
+    )
     assert nr.data.failed_hosts == {"router"}
     assert tasks.sync_hosts == ["switch"]
     assert tasks.async_hosts == []

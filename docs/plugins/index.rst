@@ -170,6 +170,14 @@ For instance::
     "get_config.eos.napalm.sync" = "my_package.operations:eos_get_config"
     "get_config.eos.napalm.async" = "my_package.operations:aeos_get_config"
 
+When wrapping an asynchronous task, define the wrapper with ``async def`` so Nornir
+can detect its kind. A wrapper around a coroutine task awaits the original callable.
+
+.. code-block:: python
+
+    async def aeos_get_config(task: Task, params: GetConfigInput) -> GetConfigOutput:
+        return await fetch_eos_config(task, params)
+
 Nornir loads both groups the first time an Operation is run or listed. An entry point
 cannot replace a task that is already registered for the same Operation, platform,
 connection and kind: the conflict is reported as ``OperationAlreadyRegisteredError`` on

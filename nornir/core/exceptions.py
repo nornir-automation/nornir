@@ -647,8 +647,9 @@ class OperationNotRegisteredError(OperationError):
     """Raised when no task is registered for an Operation, a platform and a connection.
 
     ``kind`` is the kind of task that was requested, ``sync`` or ``async``, or ``None``
-    when a lookup accepts either. ``registered`` lists the tasks of both kinds. For a host
-    with no platform, ``platform`` is ``None`` and the message says so.
+    when a lookup accepts either. ``registered`` lists the available tasks in
+    ``platform.connection (kind)`` format. For a host with no platform, ``platform`` is
+    ``None`` and the message says so.
     """
 
     connection: str

@@ -171,6 +171,9 @@ def test_local_registrations_share_a_key_across_both_interfaces(async_first: boo
     ) as missing:
         OperationRegistry.get(*key, kind=missing_kind)
     assert missing.value.kind == missing_kind
+    available = f"{key[1]}.{key[2]} ({first.kind})"
+    assert missing.value.registered == (available,)
+    assert str(missing.value).endswith(f": {available}.")
     if async_first:
         asynchronous, synchronous = first, register_sync()
     else:

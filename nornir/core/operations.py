@@ -357,6 +357,12 @@ class _RegistrationState:
     registration: Registration | None
     failure: OperationError | None
 
+    def resolve(self) -> Registration | None:
+        if self.failure is not None:
+            error = _copy_error(self.failure)
+            raise error
+        return self.registration
+
 
 @dataclass(frozen=True)
 class _RecordedFailure:
@@ -622,10 +628,7 @@ class OperationRegistry:
             registration = None
         else:
             selected = sync if selected_kind is OperationKind.SYNC else async_
-            if selected.failure is not None:
-                error = _copy_error(selected.failure)
-                raise error
-            registration = selected.registration
+            registration = selected.resolve()
         if registration is None:
             raise OperationNotRegisteredError(
                 operation,
@@ -970,7 +973,13 @@ class OperationRegistry:
     def _keys_of(cls, operation: str) -> tuple[str, ...]:
         with cls._lock:
             return tuple(
-                sorted({f"{key[1]}.{key[2]}" for key in cls._registrations if key[0] == operation})
+                sorted(
+                    {
+                        f"{platform}.{connection} ({kind})"
+                        for name, platform, connection, kind in cls._registrations
+                        if name == operation
+                    }
+                )
             )
 
     @classmethod
@@ -1287,10 +1296,10 @@ class _OperationTask(Task):
             nornir.core.exceptions.OperationError: a problem is recorded for the
                 Operation name or the requested kind
             nornir.core.exceptions.OperationNotRegisteredError: no task is registered
-            nornir.core.exceptions.SyncTaskOnAsyncRunError: the task is synchronous on an
-                asynchronous run
-            nornir.core.exceptions.AsyncTaskOnSyncRunError: the task is asynchronous on a
-                synchronous run
+            nornir.core.exceptions.SyncTaskOnAsyncRunError: only a synchronous task is
+                registered on an asynchronous run
+            nornir.core.exceptions.AsyncTaskOnSyncRunError: only an asynchronous task is
+                registered on a synchronous run
 
         """
         operation = self.operation.name
@@ -1303,11 +1312,9 @@ class _OperationTask(Task):
             )
         sync, async_ = OperationRegistry._snapshot(operation, platform, self.connection)
         selected, opposite = (async_, sync) if asynchronous else (sync, async_)
-        if selected.failure is not None:
-            error = _copy_error(selected.failure)
-            raise error
-        if selected.registration is not None:
-            self.task = selected.registration.task
+        registration = selected.resolve()
+        if registration is not None:
+            self.task = registration.task
             self._selected_task_name = str(_source_of(self.task))
             return
         if opposite.registration is None or opposite.failure is not None:
