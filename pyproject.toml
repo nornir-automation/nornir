@@ -1,6 +1,6 @@
 [project]
 name = "nornir"
-version = "3.6.1"
+version = "3.7.0"
 description = "Pluggable multi-threaded framework with inventory management to help operate collections of devices"
 authors = [{ name = "David Barroso", email = "dbarrosop@dravetech.com" }]
 license = "Apache-2.0"
@@ -23,6 +23,7 @@ dependencies = [
 Repository = "https://github.com/nornir-automation/nornir"
 
 [project.entry-points."nornir.plugins.runners"]
+asyncio = "nornir.plugins.runners:AsyncioRunner"
 serial = "nornir.plugins.runners:SerialRunner"
 threaded = "nornir.plugins.runners:ThreadedRunner"
 
@@ -241,6 +242,10 @@ max-returns = 11
     "PLR2004", # Magic value used in comparison, consider replacing with a constant variable
     "SIM118",  # Use `key in dict` instead of `key in dict.keys()`
     "UP032",   # Use f-string instead of `format` call
+]
+
+"tests/core/test_run_progress.py" = [
+    "B901",    # Progress-reporting tasks are generators that `return` their final result, by design (#1086)
 ]
 
 [tool.pytest]

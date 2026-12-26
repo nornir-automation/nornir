@@ -44,8 +44,11 @@ Documentation is another great way to help if you don't want to contribute actua
 - Tutorials: Aims to help people learn Nornir with a lot of handholding, the user might not end up with something useful after following the tutorial. The goal is for people to learn how to use Nornir.
 - How-to guides: This sections goal is to help people solve a specific task with Nornir
 - Reference guides: This section describe the Nornir API and plugins. Most of the content in this area is generated from the source code itself.
+- Agent skills: The skills in ``nornir/.agents/skills/`` give coding agents guidance on how to write code with Nornir. They ship inside the ``nornir`` package, so each release carries the skills for its own version.
 
 Contributions to the documentation can be small fixes such as changing sentences to make the text more clear, or it could be new guides.
+
+When a pull request changes behaviour or public API that a skill describes, update that skill in the same pull request. A skill describes only the APIs of the release it ships with. When an API is removed, remove it from every skill that mentions it, and do not recommend a deprecated API in a skill. ``make wheel`` builds the package and fails if a skill is missing from the wheel.
 
 Contributing plugins
 --------------------
@@ -110,6 +113,8 @@ Tests
 -------------
 As part of the automatic CI on every pull request, besides coding style checks and linting with ``ruff``, static type checking with ``mypy``, unit tests with ``pytest``, docs generation with ``sphinx`` and ``nbsphinx`` (for Jupyter notebooks) and verification of outputs in Jupyter notebook tutorials with pytest plugin ``nbval``.
 
+Pull requests, pushes to ``main`` or ``develop``, and tags run the tests on every supported Python version on Linux and Windows. While GitHub-hosted macOS runner capacity is limited, macOS tests run weekly on Saturdays at 10:17 UTC, using Python 3.10 and 3.15 on both ``main`` and ``develop``.
+
 After modifying any code in the core, at first, we recommend running unit tests locally before running the whole test suite (which takes longer time):
 
 .. code-block:: bash
@@ -141,3 +146,18 @@ Alternatively, you can run the whole test suite inside a Docker container matchi
    make docker-tests
 
 You can find commands to run other groups of tests in the ``Makefile``
+
+Releasing
+---------
+
+Publishing a GitHub release publishes the package to `PyPI <https://pypi.org/project/nornir/>`_. Maintainers no longer build or upload the package by hand.
+
+1. Open a pull request that sets ``version`` in ``pyproject.toml``, refreshes ``uv.lock`` with ``uv lock`` and dates the release section of ``CHANGELOG.rst``. Merge it into ``main``.
+2. Create a GitHub release with a tag named ``v`` followed by that version, for example ``v3.7.0``. Mark alpha, beta and release-candidate versions as pre-releases.
+3. Publishing the release starts the ``release nornir`` workflow (``.github/workflows/release.yaml``). The workflow:
+
+   - stops with an error if the tag, without its ``v``, differs from the version in ``pyproject.toml``
+   - builds the sdist and the wheel, and imports the wheel in a clean environment
+   - uploads both files to PyPI through the ``pypi`` GitHub environment, using PyPI trusted publishing, so no PyPI token is stored in GitHub
+
+If the workflow fails before the upload because of a temporary problem, re-run it from the Actions tab. If the fix needs a change to the repository, merge the fix, then delete the release and its tag and create them again, so the tag points at the fixed commit. PyPI never accepts the same version twice, so a fix after a successful upload needs a new version.
