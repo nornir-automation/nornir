@@ -120,3 +120,32 @@ class Test:
         config = Config.from_file(str(dir_path / "config.yaml"), core={"raise_on_error": True})
         os.environ.pop("NORNIR_CORE_RAISE_ON_ERROR")
         assert config.core.raise_on_error is True
+
+    def test_configuration_empty_file(self) -> None:
+        config = Config.from_file(str(dir_path / "empty.yaml"))
+        assert config.dict() == Config.from_dict().dict()
+
+    def test_configuration_comment_only_file(self, tmp_path: Path) -> None:
+        config_file = tmp_path / "comments.yaml"
+        config_file.write_text("# comment only\n", encoding="utf-8")
+        config = Config.from_file(str(config_file))
+        assert config.dict() == Config.from_dict().dict()
+
+    def test_configuration_null_sections(self, tmp_path: Path) -> None:
+        config_file = tmp_path / "null_sections.yaml"
+        config_file.write_text(
+            "inventory:\nssh:\nlogging:\ncore:\nrunner:\nuser_defined:\n",
+            encoding="utf-8",
+        )
+        config = Config.from_file(
+            str(config_file),
+            core={"raise_on_error": True},
+            user_defined={"my_opt": True},
+        )
+        assert (
+            config.dict()
+            == Config.from_dict(
+                core={"raise_on_error": True},
+                user_defined={"my_opt": True},
+            ).dict()
+        )

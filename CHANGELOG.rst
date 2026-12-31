@@ -1,6 +1,13 @@
 Changelog
 ==========
 
+Unreleased
+----------
+
+- ``Config.from_file()`` now treats empty, comment-only, and null-section YAML
+  configuration files as empty dictionaries instead of raising
+  ``AttributeError`` or ``TypeError``.
+
 3.7.0 - December 23, 2026
 -------------------------
 
