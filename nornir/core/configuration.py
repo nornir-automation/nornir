@@ -408,14 +408,14 @@ class Config:
         user_defined = user_defined or {}
         with Path(config_file).open(encoding="utf-8") as f:
             yml = ruamel.yaml.YAML(typ="safe")
-            data = yml.load(f)
+            data = yml.load(f) or {}
         return cls(
-            inventory=InventoryConfig(**{**data.get("inventory", {}), **inventory}),
-            ssh=SSHConfig(**{**data.get("ssh", {}), **ssh}),
-            logging=LoggingConfig(**{**data.get("logging", {}), **logging}),
-            core=CoreConfig(**{**data.get("core", {}), **core}),
-            runner=RunnerConfig(**{**data.get("runner", {}), **runner}),
-            user_defined={**data.get("user_defined", {}), **user_defined},
+            inventory=InventoryConfig(**{**(data.get("inventory") or {}), **inventory}),
+            ssh=SSHConfig(**{**(data.get("ssh") or {}), **ssh}),
+            logging=LoggingConfig(**{**(data.get("logging") or {}), **logging}),
+            core=CoreConfig(**{**(data.get("core") or {}), **core}),
+            runner=RunnerConfig(**{**(data.get("runner") or {}), **runner}),
+            user_defined={**(data.get("user_defined") or {}), **user_defined},
         )
 
     def dict(self) -> dict[str, Any]:
